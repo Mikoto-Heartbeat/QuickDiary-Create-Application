@@ -260,8 +260,11 @@ class MainWindow(QMainWindow):
         # Flush the old day's drafts before changing the date key.
         self.save_timer.stop()
         self.task_save_timer.stop()
-        self._save()
-        self._save_tasks()
+        diary_saved = self._save()
+        tasks_saved = self._save_tasks()
+        if not diary_saved or not tasks_saved:
+            # Keep the old date and visible drafts so a later timer tick can retry.
+            return
         self.entry_date = today
         self.morning_date.setText(f"おはようございます　{today}")
         self.diary_date.setText(f"今日のダイアリー　{today}")
@@ -362,11 +365,13 @@ class MainWindow(QMainWindow):
             self.save_retry.hide()
             self._refresh_streak()
             self._refresh_history()
+            return True
         except (OSError, sqlite3.Error) as error:
             self.save_status.setText(
                 f"日記を保存できませんでした。入力内容は画面に残っています。詳細: {error}"
             )
             self.save_retry.show()
+            return False
 
     def _save_tasks(self) -> None:
         try:
@@ -377,11 +382,13 @@ class MainWindow(QMainWindow):
                 else "今日のタスクは空欄です。入力すると自動保存します。"
             )
             self.task_save_retry.hide()
+            return True
         except (OSError, sqlite3.Error) as error:
             self.task_save_status.setText(
                 f"今日のタスクを保存できませんでした。入力内容は画面に残っています。詳細: {error}"
             )
             self.task_save_retry.show()
+            return False
 
     def closeEvent(self, event) -> None:
         for worker in tuple(_ACTIVE_CALENDAR_WORKERS):
