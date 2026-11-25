@@ -21,7 +21,7 @@ _ACTIVE_CALENDAR_WORKERS = set()
 
 
 class CalendarFetchWorker(QThread):
-    result_ready = Signal(dict)
+    result_ready = Signal(str, dict)
 
     def __init__(self, entry_date: str) -> None:
         super().__init__()
@@ -29,9 +29,12 @@ class CalendarFetchWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.result_ready.emit(fetch_events(self.entry_date))
+            self.result_ready.emit(self.entry_date, fetch_events(self.entry_date))
         except Exception as error:
-            self.result_ready.emit({"status": "error", "events": [], "message": str(error)})
+            self.result_ready.emit(
+                self.entry_date,
+                {"status": "error", "events": [], "message": str(error)},
+            )
 
 
 class MainWindow(QMainWindow):
@@ -62,6 +65,10 @@ class MainWindow(QMainWindow):
         self.task_save_timer.setInterval(AUTOSAVE_MS)
         self.task_save_timer.timeout.connect(self._save_tasks)
         self.tasks.textChanged.connect(self._schedule_task_save)
+        self.date_check_timer = QTimer(self)
+        self.date_check_timer.setInterval(30_000)
+        self.date_check_timer.timeout.connect(self._check_date_rollover)
+        self.date_check_timer.start()
         self._building = False
         self._refresh_streak()
         self._refresh_history()
@@ -113,7 +120,8 @@ class MainWindow(QMainWindow):
     def _build_diary(self) -> None:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.addWidget(QLabel(f"今日のダイアリー　{self.entry_date}"))
+        self.diary_date = QLabel(f"今日のダイアリー　{self.entry_date}")
+        layout.addWidget(self.diary_date)
         self._add_streak_label(layout)
         self.good = self._editor("よかったこと")
         self.improve = self._editor("改善したいこと")
@@ -244,6 +252,44 @@ class MainWindow(QMainWindow):
             self.task_save_status.setText("タスクを入力中です。1秒後に自動保存します。")
             self.task_save_timer.start()
 
+    def _check_date_rollover(self) -> None:
+        today = datetime.now(JST).date().isoformat()
+        if today == self.entry_date:
+            return
+
+        # Flush the old day's drafts before changing the date key.
+        self.save_timer.stop()
+        self.task_save_timer.stop()
+        self._save()
+        self._save_tasks()
+        self.entry_date = today
+        self.morning_date.setText(f"おはようございます　{today}")
+        self.diary_date.setText(f"今日のダイアリー　{today}")
+
+        self._building = True
+        tasks = load_daily_tasks(today)
+        values = load_diary(today)
+        self.tasks.setPlainText(tasks)
+        self.good.setPlainText(values["good"])
+        self.improve.setPlainText(values["improve"])
+        self.tomorrow.setPlainText(values["tomorrow"])
+        self._building = False
+        self.task_save_status.setText(
+            "保存済みの今日のタスクを読み込みました。" if tasks.strip()
+            else "今日のタスクを入力すると自動保存します"
+        )
+        self.save_status.setText(
+            "保存済みの日記を読み込みました。編集内容は自動保存します。"
+            if any(value.strip() for value in values.values())
+            else "今日はまだ日記がありません。入力すると自動保存します。"
+        )
+        self._refresh_streak()
+        self._refresh_history()
+        self.events.clear()
+        self.calendar_status.setText("日付が変わりました。今日の予定を再読み込みできます。")
+        self.calendar_button.setEnabled(True)
+        self.calendar_worker = None
+
     def _load_calendar_events(self) -> None:
         self.calendar_button.setEnabled(False)
         self.calendar_status.setText(
@@ -256,7 +302,9 @@ class MainWindow(QMainWindow):
         worker.finished.connect(lambda worker=worker: _ACTIVE_CALENDAR_WORKERS.discard(worker))
         worker.start()
 
-    def _show_calendar_result(self, result: dict) -> None:
+    def _show_calendar_result(self, requested_date: str, result: dict) -> None:
+        if requested_date != self.entry_date:
+            return
         self.calendar_button.setEnabled(True)
         self.events.clear()
         status = result.get("status")
@@ -336,13 +384,15 @@ class MainWindow(QMainWindow):
             self.task_save_retry.show()
 
     def closeEvent(self, event) -> None:
-        if self.calendar_worker is not None and self.calendar_worker.isRunning():
-            self.calendar_worker.setParent(None)
-            self.calendar_worker = None
+        for worker in tuple(_ACTIVE_CALENDAR_WORKERS):
+            if worker.isRunning() and worker.parent() is self:
+                worker.setParent(None)
+        self.calendar_worker = None
         if self.save_timer.isActive():
             self.save_timer.stop()
         if self.task_save_timer.isActive():
             self.task_save_timer.stop()
+        self.date_check_timer.stop()
         # 最後の入力も必ず保存してから閉じる。
         self._save()
         self._save_tasks()
