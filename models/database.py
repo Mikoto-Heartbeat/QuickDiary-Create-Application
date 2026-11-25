@@ -19,6 +19,15 @@ def database_path() -> Path:
 def connect() -> sqlite3.Connection:
     connection = sqlite3.connect(database_path())
     connection.row_factory = sqlite3.Row
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS diary_entries (
+            entry_date TEXT PRIMARY KEY,
+            good TEXT NOT NULL DEFAULT '',
+            improve TEXT NOT NULL DEFAULT '',
+            tomorrow TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
     return connection
 
 
