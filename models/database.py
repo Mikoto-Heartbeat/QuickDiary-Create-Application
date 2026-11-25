@@ -28,20 +28,19 @@ def connect() -> sqlite3.Connection:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )"""
     )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS daily_tasks (
+            task_date TEXT PRIMARY KEY,
+            content TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
     return connection
 
 
 def initialize_database() -> None:
-    with connect() as connection:
-        connection.execute(
-            """CREATE TABLE IF NOT EXISTS diary_entries (
-                entry_date TEXT PRIMARY KEY,
-                good TEXT NOT NULL DEFAULT '',
-                improve TEXT NOT NULL DEFAULT '',
-                tomorrow TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
+    with connect():
+        pass
 
 
 def load_diary(entry_date: str) -> dict[str, str]:
@@ -55,6 +54,9 @@ def load_diary(entry_date: str) -> dict[str, str]:
 
 def save_diary(entry_date: str, good: str, improve: str, tomorrow: str) -> None:
     with connect() as connection:
+        if not any(value.strip() for value in (good, improve, tomorrow)):
+            connection.execute("DELETE FROM diary_entries WHERE entry_date = ?", (entry_date,))
+            return
         connection.execute(
             """INSERT INTO diary_entries (entry_date, good, improve, tomorrow, updated_at)
                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -62,4 +64,36 @@ def save_diary(entry_date: str, good: str, improve: str, tomorrow: str) -> None:
                  good=excluded.good, improve=excluded.improve,
                  tomorrow=excluded.tomorrow, updated_at=CURRENT_TIMESTAMP""",
             (entry_date, good, improve, tomorrow),
+        )
+
+
+def list_diary_dates() -> list[str]:
+    with connect() as connection:
+        rows = connection.execute(
+            """SELECT entry_date FROM diary_entries
+               WHERE TRIM(good) != '' OR TRIM(improve) != '' OR TRIM(tomorrow) != ''
+               ORDER BY entry_date DESC"""
+        ).fetchall()
+    return [row["entry_date"] for row in rows]
+
+
+def load_daily_tasks(task_date: str) -> str:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT content FROM daily_tasks WHERE task_date = ?", (task_date,)
+        ).fetchone()
+    return row["content"] if row else ""
+
+
+def save_daily_tasks(task_date: str, content: str) -> None:
+    with connect() as connection:
+        if not content.strip():
+            connection.execute("DELETE FROM daily_tasks WHERE task_date = ?", (task_date,))
+            return
+        connection.execute(
+            """INSERT INTO daily_tasks (task_date, content, updated_at)
+               VALUES (?, ?, CURRENT_TIMESTAMP)
+               ON CONFLICT(task_date) DO UPDATE SET
+                 content=excluded.content, updated_at=CURRENT_TIMESTAMP""",
+            (task_date, content),
         )
