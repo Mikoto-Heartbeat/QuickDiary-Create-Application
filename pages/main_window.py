@@ -11,13 +11,14 @@ from PySide6.QtWidgets import (
 
 from config.settings import AUTOSAVE_MS, JST
 from models.diary import (
-    current_streak, list_diary_dates, load_daily_tasks, load_diary,
+    carry_over_tomorrow, current_streak, list_diary_dates, load_daily_tasks, load_diary,
     save_daily_tasks, save_diary,
 )
 from services.calendar_client import fetch_events
 
 
 _ACTIVE_CALENDAR_WORKERS = set()
+CARRIED_OVER_MESSAGE = "前日の日記の「明日やること」を今日やることに引き継ぎました。自由に編集できます。"
 
 
 class CalendarFetchWorker(QThread):
@@ -103,8 +104,11 @@ class MainWindow(QMainWindow):
         self.task_save_retry.hide()
         layout.addWidget(self.task_save_retry)
 
+        carried = self._carry_over_tasks(self.entry_date)
         self.tasks.setPlainText(load_daily_tasks(self.entry_date))
-        if self.tasks.toPlainText().strip():
+        if carried:
+            self.task_save_status.setText(CARRIED_OVER_MESSAGE)
+        elif self.tasks.toPlainText().strip():
             self.task_save_status.setText("保存済みの今日のタスクを読み込みました。")
         nav = QHBoxLayout()
         self.write_diary_button = QPushButton("日記を書く")
@@ -270,6 +274,7 @@ class MainWindow(QMainWindow):
         self.diary_date.setText(f"今日のダイアリー　{today}")
 
         self._building = True
+        carried = self._carry_over_tasks(today)
         tasks = load_daily_tasks(today)
         values = load_diary(today)
         self.tasks.setPlainText(tasks)
@@ -278,7 +283,8 @@ class MainWindow(QMainWindow):
         self.tomorrow.setPlainText(values["tomorrow"])
         self._building = False
         self.task_save_status.setText(
-            "保存済みの今日のタスクを読み込みました。" if tasks.strip()
+            CARRIED_OVER_MESSAGE if carried
+            else "保存済みの今日のタスクを読み込みました。" if tasks.strip()
             else "今日のタスクを入力すると自動保存します"
         )
         self.save_status.setText(
@@ -292,6 +298,14 @@ class MainWindow(QMainWindow):
         self.calendar_status.setText("日付が変わりました。今日の予定を再読み込みできます。")
         self.calendar_button.setEnabled(True)
         self.calendar_worker = None
+
+    @staticmethod
+    def _carry_over_tasks(task_date: str) -> str:
+        """前夜の「明日やること」を引き継ぐ。失敗しても朝画面はそのまま使えるようにする。"""
+        try:
+            return carry_over_tomorrow(task_date)
+        except (OSError, sqlite3.Error, ValueError):
+            return ""
 
     def _load_calendar_events(self) -> None:
         self.calendar_button.setEnabled(False)

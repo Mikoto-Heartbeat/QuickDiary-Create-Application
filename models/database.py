@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
@@ -33,6 +34,14 @@ def connect() -> sqlite3.Connection:
             task_date TEXT PRIMARY KEY,
             content TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+    # 「明日やること」を翌日の「今日やること」へ引き継いだ（または確認済みの）日付。
+    # 1日1回だけ引き継ぐための記録で、利用者が消したタスクを再び戻さないために使う。
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS task_carryovers (
+            task_date TEXT PRIMARY KEY,
+            carried_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )"""
     )
     return connection
@@ -97,3 +106,39 @@ def save_daily_tasks(task_date: str, content: str) -> None:
                  content=excluded.content, updated_at=CURRENT_TIMESTAMP""",
             (task_date, content),
         )
+
+
+def carry_over_tomorrow(task_date: str) -> str:
+    """前日の日記の「明日やること」を task_date の「今日やること」へ引き継ぐ。
+
+    引き継ぎは各日付につき1回だけ行う。引き継いだ内容を返し、
+    引き継がなかった場合（確認済み・今日のタスク入力済み・前日が空欄）は "" を返す。
+    """
+    previous_date = (date.fromisoformat(task_date) - timedelta(days=1)).isoformat()
+    with connect() as connection:
+        already = connection.execute(
+            "SELECT 1 FROM task_carryovers WHERE task_date = ?", (task_date,)
+        ).fetchone()
+        if already:
+            return ""
+        existing = connection.execute(
+            "SELECT content FROM daily_tasks WHERE task_date = ?", (task_date,)
+        ).fetchone()
+        row = connection.execute(
+            "SELECT tomorrow FROM diary_entries WHERE entry_date = ?", (previous_date,)
+        ).fetchone()
+        carried = row["tomorrow"].strip() if row else ""
+        if existing and existing["content"].strip():
+            carried = ""
+        connection.execute(
+            "INSERT INTO task_carryovers (task_date) VALUES (?)", (task_date,)
+        )
+        if carried:
+            connection.execute(
+                """INSERT INTO daily_tasks (task_date, content, updated_at)
+                   VALUES (?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(task_date) DO UPDATE SET
+                     content=excluded.content, updated_at=CURRENT_TIMESTAMP""",
+                (task_date, carried),
+            )
+    return carried
