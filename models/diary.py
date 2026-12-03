@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 
 from models.database import (
-    list_diary_dates, load_daily_tasks, load_diary, save_daily_tasks, save_diary,
+    carry_over_tomorrow, list_diary_dates, load_daily_tasks, load_diary, save_daily_tasks, save_diary,
 )
 
 
@@ -25,6 +25,6 @@ def current_streak(as_of: date) -> int:
 
 
 __all__ = [
-    "current_streak", "list_diary_dates", "load_daily_tasks", "load_diary",
+    "carry_over_tomorrow", "current_streak", "list_diary_dates", "load_daily_tasks", "load_diary",
     "save_daily_tasks", "save_diary",
 ]
