@@ -7,12 +7,15 @@
 """
 
 import argparse
+import os
+import plistlib
 import random
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 
-from config.settings import NIGHT_START_HOUR, USER_NAME
+from config.settings import NIGHT_START_HOUR, REMINDER_HOUR, REMINDER_MINUTE, USER_NAME
 
 TITLE = "クイックダイアリーズ"
 
@@ -67,6 +70,65 @@ def _load_today_entry() -> dict[str, str]:
     from utils.time_utils import today_jst
 
     return load_diary(today_jst())
+
+
+# --- launchd への登録（scripts/install_night_reminder.py と配布用アプリで共通） ---
+
+LABEL = "com.quickdiaries.night-reminder"
+PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+LOG = Path.home() / "Library" / "Logs" / "QuickDiaries-night-reminder.log"
+
+
+def build_plist(program_args: list[str], working_dir: str | None = None) -> dict:
+    plist = {
+        "Label": LABEL,
+        "ProgramArguments": list(program_args),
+        "StartCalendarInterval": {"Hour": REMINDER_HOUR, "Minute": REMINDER_MINUTE},
+        "StandardOutPath": str(LOG),
+        "StandardErrorPath": str(LOG),
+    }
+    if working_dir:
+        plist["WorkingDirectory"] = working_dir
+    return plist
+
+
+def installed_program_args(plist_path: Path | None = None) -> list[str] | None:
+    try:
+        with (plist_path or PLIST).open("rb") as file:
+            return list(plistlib.load(file).get("ProgramArguments", []))
+    except (OSError, plistlib.InvalidFileException):
+        return None
+
+
+def _launchctl(*args: str) -> None:
+    subprocess.run(["launchctl", *args], check=False)
+
+
+def install_launch_agent(program_args: list[str], working_dir: str | None = None) -> None:
+    PLIST.parent.mkdir(parents=True, exist_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    domain = f"gui/{os.getuid()}"
+    _launchctl("bootout", domain, str(PLIST))  # 再登録のため、既存分は外しておく
+    with PLIST.open("wb") as file:
+        plistlib.dump(build_plist(program_args, working_dir), file)
+    _launchctl("bootstrap", domain, str(PLIST))
+
+
+def uninstall_launch_agent() -> None:
+    _launchctl("bootout", f"gui/{os.getuid()}", str(PLIST))
+    PLIST.unlink(missing_ok=True)
+
+
+def ensure_registered_for_app(executable: str) -> bool:
+    """配布用アプリ（.app）から呼ぶ。未登録か、別の場所のアプリを指していれば登録し直す。
+
+    登録したら True を返す。アプリを移動しても、次に開いたときに直る。
+    """
+    program_args = [executable, "--night-reminder"]
+    if installed_program_args() == program_args:
+        return False
+    install_launch_agent(program_args)
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:

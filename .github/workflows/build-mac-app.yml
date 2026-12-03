@@ -1,0 +1,30 @@
+name: 家族向け Mac アプリを作る
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-latest  # Apple シリコン向けのアプリになる
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: テスト
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install --quiet "PySide6_Essentials==$(sed -n 's/^PySide6_Essentials==//p' requirements.txt)" pytest
+          python -m pytest -q
+      - name: アプリを作る
+        run: bash scripts/build_family_app.sh
+      - name: 起動できるか確認（夜のリマインド判定だけを画面なしで実行）
+        run: '"build/dist/Quick Diaries.app/Contents/MacOS/Quick Diaries" --night-reminder --dry-run'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickDiaries-mac
+          path: dist/QuickDiaries-mac.zip
