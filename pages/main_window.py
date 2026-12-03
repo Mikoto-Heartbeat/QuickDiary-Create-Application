@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("クイックダイアリーズ")
-        self.resize(820, 650)
+        self.resize(820, 720)
         self.entry_date = datetime.now(JST).date().isoformat()
         self._building = True
         self.calendar_worker = None
