@@ -29,6 +29,12 @@ def connect() -> sqlite3.Connection:
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )"""
     )
+    # ひとことモード用の列。既存のDBにも後から追加する。
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(diary_entries)")}
+    if "oneline" not in columns:
+        connection.execute(
+            "ALTER TABLE diary_entries ADD COLUMN oneline TEXT NOT NULL DEFAULT ''"
+        )
     connection.execute(
         """CREATE TABLE IF NOT EXISTS daily_tasks (
             task_date TEXT PRIMARY KEY,
@@ -55,24 +61,26 @@ def initialize_database() -> None:
 def load_diary(entry_date: str) -> dict[str, str]:
     with connect() as connection:
         row = connection.execute(
-            "SELECT good, improve, tomorrow FROM diary_entries WHERE entry_date = ?",
+            "SELECT oneline, good, improve, tomorrow FROM diary_entries WHERE entry_date = ?",
             (entry_date,),
         ).fetchone()
-    return dict(row) if row else {"good": "", "improve": "", "tomorrow": ""}
+    return dict(row) if row else {"oneline": "", "good": "", "improve": "", "tomorrow": ""}
 
 
-def save_diary(entry_date: str, good: str, improve: str, tomorrow: str) -> None:
+def save_diary(
+    entry_date: str, good: str, improve: str, tomorrow: str, oneline: str = ""
+) -> None:
     with connect() as connection:
-        if not any(value.strip() for value in (good, improve, tomorrow)):
+        if not any(value.strip() for value in (oneline, good, improve, tomorrow)):
             connection.execute("DELETE FROM diary_entries WHERE entry_date = ?", (entry_date,))
             return
         connection.execute(
-            """INSERT INTO diary_entries (entry_date, good, improve, tomorrow, updated_at)
-               VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """INSERT INTO diary_entries (entry_date, oneline, good, improve, tomorrow, updated_at)
+               VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                ON CONFLICT(entry_date) DO UPDATE SET
-                 good=excluded.good, improve=excluded.improve,
+                 oneline=excluded.oneline, good=excluded.good, improve=excluded.improve,
                  tomorrow=excluded.tomorrow, updated_at=CURRENT_TIMESTAMP""",
-            (entry_date, good, improve, tomorrow),
+            (entry_date, oneline, good, improve, tomorrow),
         )
 
 
@@ -80,7 +88,8 @@ def list_diary_dates() -> list[str]:
     with connect() as connection:
         rows = connection.execute(
             """SELECT entry_date FROM diary_entries
-               WHERE TRIM(good) != '' OR TRIM(improve) != '' OR TRIM(tomorrow) != ''
+               WHERE TRIM(oneline) != '' OR TRIM(good) != '' OR TRIM(improve) != ''
+                  OR TRIM(tomorrow) != ''
                ORDER BY entry_date DESC"""
         ).fetchall()
     return [row["entry_date"] for row in rows]

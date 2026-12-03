@@ -5,7 +5,7 @@ import sqlite3
 
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -14,7 +14,9 @@ from models.diary import (
     carry_over_tomorrow, current_streak, list_diary_dates, load_daily_tasks, load_diary,
     save_daily_tasks, save_diary,
 )
+from pages.dia_widget import DiaPanel
 from services.calendar_client import fetch_events
+from services.dia import completion_reaction, reaction_for
 
 
 _ACTIVE_CALENDAR_WORKERS = set()
@@ -47,6 +49,9 @@ class MainWindow(QMainWindow):
         self._building = True
         self.calendar_worker = None
         self.streak_labels = []
+        self.dia_panels = []
+        # 「これで完了」直後のダイアの反応。次に入力を始めるまで表示し続ける。
+        self._celebration = None
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -58,6 +63,7 @@ class MainWindow(QMainWindow):
         self.save_timer.setSingleShot(True)
         self.save_timer.setInterval(AUTOSAVE_MS)
         self.save_timer.timeout.connect(self._save)
+        self.oneline.textChanged.connect(self._schedule_save)
         for editor in (self.good, self.improve, self.tomorrow):
             editor.textChanged.connect(self._schedule_save)
 
@@ -79,6 +85,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         self.morning_date = QLabel(f"おはようございます　{self.entry_date}")
         layout.addWidget(self.morning_date)
+        self._add_dia_panel(layout)
         self._add_streak_label(layout)
         layout.addWidget(QLabel("今日の予定"))
         self.calendar_status = QLabel(
@@ -126,14 +133,41 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         self.diary_date = QLabel(f"今日のダイアリー　{self.entry_date}")
         layout.addWidget(self.diary_date)
+        self.diary_dia = self._add_dia_panel(layout)
         self._add_streak_label(layout)
+
+        # ひとことモード：1行書いて「これで完了」を押せば、その日の日記になる。
+        layout.addWidget(QLabel("今日のひとこと（1行だけでOK）"))
+        self.oneline = QLineEdit()
+        self.oneline.setPlaceholderText("例：散歩したら空がきれいだった")
+        self.oneline.setAccessibleName("今日のひとこと")
+        self.oneline.returnPressed.connect(self._complete_today)
+        layout.addWidget(self.oneline)
+        actions = QHBoxLayout()
+        self.complete_button = QPushButton("これで完了")
+        self.complete_button.setObjectName("completeButton")
+        self.complete_button.clicked.connect(self._complete_today)
+        self.more_button = QPushButton("もっと書く（任意）")
+        self.more_button.setCheckable(True)
+        self.more_button.toggled.connect(self._set_details_visible)
+        actions.addWidget(self.complete_button)
+        actions.addWidget(self.more_button)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        self.details = QWidget()
+        details_layout = QVBoxLayout(self.details)
+        details_layout.setContentsMargins(0, 0, 0, 0)
         self.good = self._editor("よかったこと")
         self.improve = self._editor("改善したいこと")
         self.tomorrow = self._editor("明日やること")
         for title, editor in zip(("よかったこと", "改善したいこと", "明日やること"),
                                  (self.good, self.improve, self.tomorrow)):
-            layout.addWidget(QLabel(title))
-            layout.addWidget(editor, 1)
+            details_layout.addWidget(QLabel(title))
+            details_layout.addWidget(editor, 1)
+        layout.addWidget(self.details, 1)
+        self.details_spacer = QWidget()
+        layout.addWidget(self.details_spacer, 1)
         self.save_status = QLabel("このMacに自動保存します")
         layout.addWidget(self.save_status)
         self.save_retry = QPushButton("日記の保存を再試行")
@@ -152,13 +186,28 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(page, "日記")
 
         values = load_diary(self.entry_date)
-        self.good.setPlainText(values["good"])
-        self.improve.setPlainText(values["improve"])
-        self.tomorrow.setPlainText(values["tomorrow"])
+        self._fill_diary(values)
         if any(value.strip() for value in values.values()):
             self.save_status.setText("保存済みの日記を読み込みました。編集内容は自動保存します。")
         else:
-            self.save_status.setText("今日はまだ日記がありません。入力すると自動保存します。")
+            self.save_status.setText(
+                "今日はまだ日記がありません。ひとことだけでも書いてみましょう。"
+            )
+
+    def _fill_diary(self, values: dict[str, str]) -> None:
+        self.oneline.setText(values.get("oneline", ""))
+        self.good.setPlainText(values["good"])
+        self.improve.setPlainText(values["improve"])
+        self.tomorrow.setPlainText(values["tomorrow"])
+        # 詳しく書いた日は最初から開いておき、書いていない日はひとことだけ見せる。
+        has_details = any(values[key].strip() for key in ("good", "improve", "tomorrow"))
+        self.more_button.setChecked(has_details)
+        self._set_details_visible(has_details)
+
+    def _set_details_visible(self, visible: bool) -> None:
+        self.details.setVisible(visible)
+        self.details_spacer.setVisible(not visible)
+        self.more_button.setText("詳しい欄を閉じる" if visible else "もっと書く（任意）")
 
     def _build_history(self) -> None:
         page = QWidget()
@@ -195,8 +244,20 @@ class MainWindow(QMainWindow):
         self.streak_labels.append(label)
         layout.addWidget(label)
 
+    def _add_dia_panel(self, layout: QVBoxLayout) -> DiaPanel:
+        panel = DiaPanel()
+        self.dia_panels.append(panel)
+        layout.addWidget(panel)
+        return panel
+
     def _refresh_streak(self) -> None:
-        count = current_streak(datetime.now(JST).date())
+        today = datetime.now(JST).date()
+        count = current_streak(today)
+        normal = reaction_for(count, wrote_today=today.isoformat() in list_diary_dates())
+        for panel in self.dia_panels:
+            panel.show_reaction(normal)
+        if self._celebration is not None:
+            self.diary_dia.show_reaction(self._celebration)
         text = (
             f"日記の継続：{count}日連続" if count
             else "日記の継続：0日（今日の日記から記録が始まります）"
@@ -235,6 +296,7 @@ class MainWindow(QMainWindow):
         values = load_diary(entry_date)
         self.history_detail.setPlainText(
             f"{entry_date}\n\n"
+            f"ひとこと\n{values.get('oneline') or '（空欄）'}\n\n"
             f"よかったこと\n{values['good'] or '（空欄）'}\n\n"
             f"改善したいこと\n{values['improve'] or '（空欄）'}\n\n"
             f"明日やること\n{values['tomorrow'] or '（空欄）'}"
@@ -248,6 +310,7 @@ class MainWindow(QMainWindow):
 
     def _schedule_save(self) -> None:
         if not self._building:
+            self._celebration = None
             self.save_status.setText("入力中です。1秒後に自動保存します。")
             self.save_timer.start()
 
@@ -278,9 +341,8 @@ class MainWindow(QMainWindow):
         tasks = load_daily_tasks(today)
         values = load_diary(today)
         self.tasks.setPlainText(tasks)
-        self.good.setPlainText(values["good"])
-        self.improve.setPlainText(values["improve"])
-        self.tomorrow.setPlainText(values["tomorrow"])
+        self._fill_diary(values)
+        self._celebration = None
         self._building = False
         self.task_save_status.setText(
             CARRIED_OVER_MESSAGE if carried
@@ -290,7 +352,7 @@ class MainWindow(QMainWindow):
         self.save_status.setText(
             "保存済みの日記を読み込みました。編集内容は自動保存します。"
             if any(value.strip() for value in values.values())
-            else "今日はまだ日記がありません。入力すると自動保存します。"
+            else "今日はまだ日記がありません。ひとことだけでも書いてみましょう。"
         )
         self._refresh_streak()
         self._refresh_history()
@@ -367,11 +429,9 @@ class MainWindow(QMainWindow):
                 self.good.toPlainText(),
                 self.improve.toPlainText(),
                 self.tomorrow.toPlainText(),
+                self.oneline.text(),
             )
-            has_content = any(
-                editor.toPlainText().strip()
-                for editor in (self.good, self.improve, self.tomorrow)
-            )
+            has_content = self._has_diary_content()
             self.save_status.setText(
                 "日記を保存しました。" if has_content
                 else "日記は空欄です。入力すると自動保存します。"
@@ -386,6 +446,25 @@ class MainWindow(QMainWindow):
             )
             self.save_retry.show()
             return False
+
+    def _has_diary_content(self) -> bool:
+        return bool(self.oneline.text().strip()) or any(
+            editor.toPlainText().strip()
+            for editor in (self.good, self.improve, self.tomorrow)
+        )
+
+    def _complete_today(self) -> None:
+        """すぐ保存して、ダイアに喜んでもらう。空欄なら書くよう促すだけにする。"""
+        if not self._has_diary_content():
+            self.save_status.setText("ひとことを1行書くと、今日の日記が完了します。")
+            self.oneline.setFocus()
+            return
+        self.save_timer.stop()
+        if not self._save():
+            return
+        self._celebration = completion_reaction(current_streak(datetime.now(JST).date()))
+        self.diary_dia.show_reaction(self._celebration)
+        self.save_status.setText("今日の日記が完了しました。また明日ね。")
 
     def _save_tasks(self) -> None:
         try:
