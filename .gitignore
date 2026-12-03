@@ -5,4 +5,4 @@ quick_diaries.sqlite3
 .build-venv/
 build/
 dist/
-.DS_Store
+**/.DS_Store
