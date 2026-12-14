@@ -89,3 +89,17 @@ def list_diary_dates() -> list[str]:
         ).fetchall()
     return [row["entry_date"] for row in rows]
 
+
+
+def load_all_diaries() -> dict[str, dict[str, str]]:
+    """育つ日記の計算用に、空欄でない日記をすべて読む（端末内だけで使う）。"""
+    with connect() as connection:
+        rows = connection.execute(
+            """SELECT entry_date, oneline, good, improve, tomorrow FROM diary_entries
+               WHERE TRIM(oneline) != '' OR TRIM(good) != '' OR TRIM(improve) != ''
+                  OR TRIM(tomorrow) != ''"""
+        ).fetchall()
+    return {
+        row["entry_date"]: {key: row[key] for key in ("oneline", "good", "improve", "tomorrow")}
+        for row in rows
+    }

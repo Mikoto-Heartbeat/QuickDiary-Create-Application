@@ -1,6 +1,7 @@
 """3つの質問の保存と、ダイアちゃんの反応のテスト。"""
 
 import sqlite3
+from datetime import date
 
 import pytest
 
@@ -59,6 +60,8 @@ def test_dia_waits_then_is_happy():
 
 
 def test_completion_praises_without_streak():
-    message = completion_reaction().message
-    assert "おつかれさま" in message
-    assert "連続" not in message
+    # まだ育っていないダイアは、決まった部品からほめる。継続日数には触れない。
+    for day in range(1, 29):
+        message = completion_reaction(today=date(2026, 12, day)).message
+        assert any(word in message for word in ("書けたね", "おつかれさま", "受け取った"))
+        assert "連続" not in message

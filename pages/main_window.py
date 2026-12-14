@@ -10,9 +10,11 @@ from PySide6.QtWidgets import (
 )
 
 from config.settings import AUTOSAVE_MS, JST
-from models.diary import list_diary_dates, load_diary, save_diary
+from models.diary import list_diary_dates, load_all_diaries, load_diary, save_diary
 from pages.dia_widget import DiaPanel
 from services.dia import completion_reaction, reaction_for
+from services.emotions import BY_KEY, analyze_entry
+from services.growth import build_map, make_personality, make_theme, stylesheet
 
 # 夜に答える3つの質問（DB の列名, 画面に出す質問）。2026-12-15 みことさん決定。
 # 列名は以前の3項目のものを使い回している（good=達成、improve=惜しかった、tomorrow=明日）。
@@ -34,6 +36,8 @@ class MainWindow(QMainWindow):
         self._building = True
         # 「これで完了」直後のダイアの反応。次に入力を始めるまで表示し続ける。
         self._celebration = None
+        self._personality = None
+        self._style = ""
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -52,7 +56,7 @@ class MainWindow(QMainWindow):
         self.date_check_timer.timeout.connect(self._check_date_rollover)
         self.date_check_timer.start()
         self._building = False
-        self._refresh_dia()
+        self._refresh_growth()
         self._refresh_history()
 
     def _build_diary(self) -> None:
@@ -62,6 +66,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.diary_date)
         self.dia = DiaPanel()
         layout.addWidget(self.dia)
+        # 育つ日記：よく出てくる気持ちと、ダイアの今の性格
+        self.growth_summary = QLabel()
+        self.growth_summary.setObjectName("growthSummary")
+        self.growth_summary.setWordWrap(True)
+        layout.addWidget(self.growth_summary)
 
         self.answers: dict[str, QTextEdit] = {}
         for key, question in QUESTIONS:
@@ -130,11 +139,37 @@ class MainWindow(QMainWindow):
         layout.addWidget(to_diary)
         self.tabs.addTab(page, "過去の日記")
 
+    def _refresh_growth(self) -> None:
+        """日記から気持ちの地図を作り直し、色・デザイン・ダイアの性格に反映する。"""
+        today = datetime.now(JST).date()
+        emotion_map = build_map(load_all_diaries(), today)
+        self._personality = make_personality(emotion_map)
+        style = stylesheet(make_theme(emotion_map))
+        if style != self._style:  # 変わったときだけ塗り直す（入力中のちらつき防止）
+            self._style = style
+            self.setStyleSheet(style)
+        ranked = emotion_map.ranked()[:3]
+        if not ranked:
+            self.growth_summary.setText(
+                "日記が増えるほど、きみの気持ちでこの画面とダイアが育っていきます。"
+            )
+        else:
+            feelings = "、".join(
+                f"{BY_KEY[key].label} {share:.0%}" for key, share in ranked
+            )
+            self.growth_summary.setText(
+                f"よく出てくる気持ち：{feelings}（育ち具合 {emotion_map.growth:.0%}）"
+                f"　ダイアの性格：{self._personality.describe()}"
+            )
+        self._refresh_dia()
+
     def _refresh_dia(self) -> None:
         if self._celebration is not None:
             self.dia.show_reaction(self._celebration)
             return
-        self.dia.show_reaction(reaction_for(wrote_today=self.entry_date in list_diary_dates()))
+        self.dia.show_reaction(reaction_for(
+            wrote_today=self.entry_date in list_diary_dates(), personality=self._personality,
+        ))
 
     def _refresh_history(self) -> None:
         previous = self.history_dates.currentItem()
@@ -200,7 +235,7 @@ class MainWindow(QMainWindow):
         self.save_status.setText(
             LOADED_DIARY_MESSAGE if self._has_answers(values) else EMPTY_DIARY_MESSAGE
         )
-        self._refresh_dia()
+        self._refresh_growth()
         self._refresh_history()
 
     def _current_answers(self) -> dict[str, str]:
@@ -215,7 +250,7 @@ class MainWindow(QMainWindow):
                 else "日記は空欄です。入力すると自動保存します。"
             )
             self.save_retry.hide()
-            self._refresh_dia()
+            self._refresh_growth()
             self._refresh_history()
             return True
         except (OSError, sqlite3.Error) as error:
@@ -234,7 +269,11 @@ class MainWindow(QMainWindow):
         self.save_timer.stop()
         if not self._save():
             return
-        self._celebration = completion_reaction()
+        self._celebration = completion_reaction(
+            self._personality,
+            datetime.now(JST).date(),
+            analyze_entry(self._current_answers()),
+        )
         self.dia.show_reaction(self._celebration)
         self.save_status.setText("今夜の日記が完了しました。また明日ね。")
 
