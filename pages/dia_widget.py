@@ -1,7 +1,7 @@
 """ダイアちゃんの表示パネル。
 
 assets/dia/ から、次の順で最初に見つかった画像を表示する。
-  1. <state>.gif / <state>.png   （状態ごとの画像。state は waiting / happy / excited / celebrate）
+  1. <state>.gif / <state>.png   （状態ごとの画像。state は waiting / happy）
   2. normal.gif / normal.png     （通常時の画像。状態別の画像がまだない間の仮表示）
 どれもなければ仮の顔文字を表示する。GIF はアニメーションとして再生する。
 """

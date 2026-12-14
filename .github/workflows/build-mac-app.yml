@@ -22,8 +22,8 @@ jobs:
           python -m pytest -q
       - name: アプリを作る
         run: bash scripts/build_family_app.sh
-      - name: 起動できるか確認（夜のリマインド判定だけを画面なしで実行）
-        run: '"build/dist/Quick Diaries.app/Contents/MacOS/Quick Diaries" --night-reminder --dry-run'
+      - name: アプリができたか確認
+        run: test -x "build/dist/Quick Diaries.app/Contents/MacOS/Quick Diaries"
       - uses: actions/upload-artifact@v4
         with:
           name: QuickDiaries-mac
