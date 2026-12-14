@@ -14,12 +14,12 @@ from models.diary import list_diary_dates, load_diary, save_diary
 from pages.dia_widget import DiaPanel
 from services.dia import completion_reaction, reaction_for
 
-# 夜に答える3つの質問（DB の列名, 画面に出す質問）。
-# 要確認：この3つが「毎晩の日記の3つの質問」で正しいか、みことさんに確認中（md/作り方.md 2章）。
+# 夜に答える3つの質問（DB の列名, 画面に出す質問）。2026-12-15 みことさん決定。
+# 列名は以前の3項目のものを使い回している（good=達成、improve=惜しかった、tomorrow=明日）。
 QUESTIONS = (
-    ("good", "よかったことは？"),
-    ("improve", "改善したいことは？"),
-    ("tomorrow", "明日やることは？"),
+    ("good", "達成したことは？"),
+    ("improve", "惜しかったことは？"),
+    ("tomorrow", "明日やりたいことは？"),
 )
 EMPTY_DIARY_MESSAGE = "今夜はまだ日記がありません。3つの質問に、ひとことずつで大丈夫です。"
 LOADED_DIARY_MESSAGE = "保存済みの日記を読み込みました。編集内容は自動保存します。"
