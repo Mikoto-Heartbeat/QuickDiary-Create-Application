@@ -6,3 +6,10 @@ quick_diaries.sqlite3
 build/
 dist/
 **/.DS_Store
+
+# 認証情報はリポジトリに入れない（md/作り方.md 9章）
+.env
+*.env
+client_secret*.json
+credentials*.json
+token*.json

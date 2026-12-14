@@ -47,7 +47,6 @@ rm -rf "${BUILD_DIR}" "${DIST_DIR}"
     --osx-bundle-identifier "${BUNDLE_ID}" \
     --distpath "${BUILD_DIR}/dist" --workpath "${BUILD_DIR}/work" --specpath "${BUILD_DIR}" \
     --add-data "${PROJECT_DIR}/assets:assets" \
-    --add-data "${PROJECT_DIR}/services/CalendarHelper.swift:services" \
     "${PROJECT_DIR}/main.py"
 
 echo "3/3 zip にまとめています…"
