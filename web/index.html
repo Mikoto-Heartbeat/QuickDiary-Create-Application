@@ -20,18 +20,24 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <!-- 日記の滴だまり：日記の数だけ、画面の下にうっすらたまって残る -->
+  <canvas id="poolCanvas" class="pool-canvas" aria-hidden="true"></canvas>
   <main>
     <section id="diaryPage" class="page" aria-labelledby="diaryDate">
       <h1 id="diaryDate">今夜のダイアリー</h1>
-
-      <div id="diaPanel" class="dia-panel">
-        <div id="diaPicture" class="dia-picture" role="img" aria-label="ダイアちゃん"></div>
-        <p id="diaMessage" class="dia-message" aria-live="polite"></p>
-      </div>
       <p id="growthSummary" class="growth-summary"></p>
 
-      <!-- 3つの質問は1つずつ表示する。左右スワイプ・「つぎへ」「もどる」・Tab / Shift+Tab で移動 -->
-      <form id="diaryForm" autocomplete="off">
+      <!-- ダイアは記入欄の上の縁から「のぞき込んで」いる。せりふは吹き出しに1文字ずつ出る -->
+      <div id="diaPanel" class="peek-row">
+        <div id="diaPicture" class="dia-picture" role="img" aria-label="ダイアちゃん"></div>
+        <p id="diaBubble" class="dia-bubble" title="タップで全部表示">
+          <span id="diaMessage" class="dia-message" aria-hidden="true"></span>
+          <span id="diaMessageFull" class="sr-only" aria-live="polite"></span>
+        </p>
+      </div>
+
+      <!-- 記入欄（画面のおよそ半分）。3つの質問は1つずつ表示する。左右スワイプ・「つぎへ」「もどる」・Tab / Shift+Tab で移動 -->
+      <form id="diaryForm" class="diary-card" autocomplete="off">
         <div class="step-head">
           <span id="stepCount" class="step-count" aria-live="polite">1 / 3</span>
           <span class="step-dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -75,5 +81,7 @@
   </nav>
   <!-- ダイアをドラッグして落としたとき、画面全体を使って動かす舞台 -->
   <div id="diaStage" class="dia-stage" aria-hidden="true"></div>
+  <!-- 「これで完了」のときの、ドクン、ドクン（画面の色の鼓動）と、落ちていく日記の滴 -->
+  <canvas id="pulseCanvas" class="pulse-canvas" aria-hidden="true" hidden></canvas>
 </body>
 </html>

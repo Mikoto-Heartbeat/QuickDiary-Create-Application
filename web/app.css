@@ -36,31 +36,80 @@ main {
 
 h1 { font-size: 1.15rem; margin: 4px 0 12px; }
 
-.dia-panel {
+/* 日記の滴だまり（いちばん奥）と、完了したときの鼓動・滴（いちばん手前） */
+.pool-canvas, .pulse-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+.pool-canvas { z-index: 0; }
+.pulse-canvas { z-index: 30; }
+main { position: relative; z-index: 1; }
+
+/* ダイアは記入欄の上の縁から、顔と手を出してのぞき込む。
+   絵は 48×37 ドットを3倍。下の3ドット（9px）＝縁にかけた指先が、記入欄の枠に重なる */
+.peek-row {
+  position: relative;
+  z-index: 2;
   display: flex;
-  gap: 12px;
-  align-items: center;
-  background: var(--panel);
-  border: var(--border) solid var(--accent);
-  border-radius: calc(var(--radius) + 4px);
-  padding: 8px 12px;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 4px 0 -9px;
+  padding-left: 8px;
 }
 
 .dia-picture {
   flex: 0 0 auto;
   width: 144px;
-  height: 144px;
+  height: 111px;
   overflow: hidden;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
   font-size: 1.4rem;
 }
 .dia-picture img { display: block; width: 144px; height: 144px; object-fit: contain; }
-/* ドット絵は 48×48 を3倍に。にじませずにくっきり拡大する */
-.dia-canvas { display: block; width: 144px; height: 144px; image-rendering: pixelated; }
+/* ドット絵は3倍に。にじませずにくっきり拡大する（縦の長さは絵に合わせる） */
+.dia-canvas { display: block; width: 144px; height: auto; image-rendering: pixelated; }
 
-.dia-message { margin: 0; line-height: 1.6; }
+/* 吹き出し：しっぽはダイアのほうへ */
+.dia-bubble {
+  position: relative;
+  flex: 1 1 auto;
+  margin: 0 0 26px;
+  min-height: 3.2em;
+  background: var(--panel);
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  padding: 8px 12px;
+  line-height: 1.6;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.dia-bubble::before, .dia-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: 12px;
+  border-style: solid;
+  border-color: transparent;
+}
+.dia-bubble::before { left: -12px; border-width: 7px 12px 7px 0; border-right-color: var(--accent); }
+.dia-bubble::after { left: -8px; border-width: 5px 9px 5px 0; border-right-color: var(--panel); }
+.dia-message { white-space: pre-wrap; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* 記入欄：画面のおよそ半分の大きさ。ダイアはこの上の縁からのぞく */
+.diary-card {
+  position: relative;
+  z-index: 1;
+  min-height: 50vh;
+  min-height: 50dvh;
+  background: var(--panel);
+  border: calc(var(--border) + 1px) solid var(--accent);
+  border-radius: calc(var(--radius) + 8px);
+  padding: 6px 14px 14px;
+}
+.diary-card .steps { flex: 1 1 auto; display: flex; flex-direction: column; }
+.diary-card .step:not([hidden]) { flex: 1 1 auto; display: flex; flex-direction: column; }
+.diary-card textarea { flex: 1 1 auto; min-height: 7em; resize: none; }
 
 .growth-summary { font-size: 0.9rem; font-weight: var(--weight); line-height: 1.6; }
 
@@ -69,7 +118,7 @@ form { display: flex; flex-direction: column; }
 label { display: block; margin: 4px 0 8px; font-weight: bold; font-size: 1.05rem; }
 
 /* 3つの質問を1つずつ */
-.step-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+.step-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; padding-right: 2px; }
 .step-count { font-size: 0.9rem; font-weight: bold; color: var(--primary); }
 .step-dots { display: flex; gap: 6px; }
 .step-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); opacity: 0.45; }
@@ -169,12 +218,14 @@ button.primary:active, button.primary:hover { background: var(--hover); }
 .history-detail p { margin: 0; }
 
 .tabs {
+  z-index: 10;
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   display: flex;
   background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 82%, transparent); /* 下の滴だまりがうっすら透ける */
   border-top: 1px solid var(--accent);
   padding-bottom: env(safe-area-inset-bottom);
 }

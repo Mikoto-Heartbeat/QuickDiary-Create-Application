@@ -72,7 +72,7 @@ export function paint(sprite, grid, accent) {
     palette.a = darken(accent, 0.3);
   }
   const rgb = Object.fromEntries(Object.entries(palette).map(([k, v]) => [k, hexToRgb(v)]));
-  const pixels = new Uint8ClampedArray(SIZE * SIZE * 4);
+  const pixels = new Uint8ClampedArray(grid.length * SIZE * 4); // のぞき込みの絵は縦が短い
   grid.forEach((row, y) => row.forEach((c, x) => {
     if (c === ".") return;
     const i = (y * SIZE + x) * 4;
@@ -392,25 +392,119 @@ export function ladderRows(height) {
   return rows;
 }
 
+// ---------------------------------------------------------------- のぞき込み（記入欄の上の縁から）
+// ふだんのダイアは、記入欄の上の縁から顔と手だけを出して「のぞき込んで」いる。
+// 体は記入欄のうしろにかくれていて、腕を使う動き（手招き・あくび・ばんざい など）のときだけ
+// 体をぐっと持ち上げて、腕まで見せる。
+// 絵は幅48・高さ PEEK_HEIGHT ドット。上から PEEK_EDGE ドット目が記入欄の上の縁の高さ。
+// （Mac 版 services/dia_motion.py と同じ計算）
+
+export const PEEK_EDGE = 34;
+export const PEEK_HEIGHT = 37;
+export const PEEK_SINK = 9;
+export const PEEK_RISE = 8;
+export const PEEK_STEP_MS = 80;
+export const PEEK_HAND = [".KKKK.", "KSSSSK", "KsSsSK", "KSSSSK", ".KKKK."];
+export const PEEK_HAND_X = { armL: 9, armR: 33 };
+export const PEEK_HAND_TOP = PEEK_EDGE - 2;
+
+// この見た目のとき、体をどれだけ持ち上げるか。腕を使っていれば PEEK_RISE
+export function peekRise(state) {
+  if ("rise" in state) return state.rise;
+  const armsUsed = ["armL", "armR"].some((arm) => (state[arm] || "down") !== "down");
+  return armsUsed ? PEEK_RISE : 0;
+}
+
+// 台本を「のぞき込み」用にする。体を持ち上げる・沈めるところに、途中の1コマをはさむ
+export function peekTimeline(timeline) {
+  const out = [];
+  let previous = 0;
+  for (const step of timeline) {
+    const rise = peekRise(step.state);
+    if (rise !== previous) {
+      out.push({ ms: PEEK_STEP_MS, state: { ...step.state, rise: Math.floor((rise + previous) / 2) } });
+    }
+    out.push({ ms: step.ms, state: { ...step.state, rise } });
+    previous = rise;
+  }
+  return out;
+}
+
+// のぞき込んでいるダイアの文字の地図（幅48・高さ PEEK_HEIGHT）
+export function peekGrid(sprite, state) {
+  const full = composeGrid(sprite, state);
+  const SIZE = sprite.size;
+  const offset = PEEK_SINK - peekRise(state);
+  const grid = [];
+  for (let y = 0; y < PEEK_HEIGHT; y++) {
+    const source = y - offset;
+    grid.push(y < PEEK_EDGE && source >= 0 && source < SIZE ? full[source].slice() : new Array(SIZE).fill("."));
+  }
+  // 腕を使っていない側の手は、記入欄の縁にちょこんとかける
+  for (const [arm, left] of Object.entries(PEEK_HAND_X)) {
+    if ((state[arm] || "down") !== "down") continue;
+    PEEK_HAND.forEach((row, ry) => {
+      for (let rx = 0; rx < row.length; rx++) {
+        if (row[rx] !== ".") grid[PEEK_HAND_TOP + ry][left + rx] = row[rx];
+      }
+    });
+  }
+  return grid;
+}
+
+// のぞき込みの絵の上端から、全身の絵の上端までの差（ドット）
+export function peekHomeOffset(state = null) {
+  return PEEK_SINK - (state ? peekRise(state) : 0);
+}
+
+// ---------------------------------------------------------------- せりふの文字送り
+// ゲームのように、せりふを1文字ずつ出す（音は出さない）
+
+export const TYPE_MS = 45;
+export const TYPE_COMMA_MS = 180;
+export const TYPE_STOP_MS = 320;
+const COMMA_CHARS = "、，,";
+const STOP_CHARS = "。！？!?…♪";
+
+// i 文字目を出してから i+1 文字目を出すまでの待ち時間（ミリ秒）。最後は 0
+export function typingDelays(text) {
+  const chars = [...text];
+  return chars.map((c, i) => {
+    if (i === chars.length - 1) return 0;
+    if (STOP_CHARS.includes(c) && !(STOP_CHARS + "」』）)").includes(chars[i + 1])) return TYPE_STOP_MS;
+    if (COMMA_CHARS.includes(c)) return TYPE_COMMA_MS;
+    return TYPE_MS;
+  });
+}
+
 // ---------------------------------------------------------------- 画面に出す
 
 export class DiaAnimator {
-  constructor(canvas, sprite, { accent, still = false } = {}) {
+  constructor(canvas, sprite, { accent, still = false, peek = false } = {}) {
     this.canvas = canvas;
+    this.peek = peek; // true：記入欄の上の縁から「のぞき込む」絵（体は記入欄のうしろ）
     this.still = still; // 「動きを減らす」設定の人には、最初の1枚だけを見せる
     this.sprite = sprite;
     this.accent = accent;
-    canvas.width = sprite.size;
-    canvas.height = sprite.size;
     this.ctx = canvas.getContext("2d");
-    this.image = this.ctx.createImageData(sprite.size, sprite.size);
     this.cache = new Map();
+    this.setPeek(peek);
     this.timeline = [{ ms: 1000, state: { eyes: "open" } }];
     this.loop = true;
     this.elapsed = 0;
     this.last = null;
     this.shownKey = null;
     this.override = null;
+  }
+
+  // のぞき込み（peek=true）と全身（ドラッグ・落下・はしごの間）を切りかえる
+  setPeek(peek) {
+    this.peek = peek;
+    const height = peek ? PEEK_HEIGHT : this.sprite.size;
+    this.canvas.width = this.sprite.size;
+    this.canvas.height = height;
+    this.image = this.ctx.createImageData(this.sprite.size, height);
+    this.shownKey = null;
   }
 
   setAccent(accent) {
@@ -421,18 +515,19 @@ export class DiaAnimator {
   }
 
   play(timeline, { loop = false, then = null } = {}) {
-    this.timeline = timeline;
+    this.timeline = this.peek ? peekTimeline(timeline) : timeline;
     this.loop = loop;
     this.then = then;
     this.elapsed = 0;
   }
 
   draw(state) {
-    const key = JSON.stringify(state) + this.accent;
+    const key = JSON.stringify(state) + this.accent + (this.peek ? "peek" : "");
     if (key === this.shownKey) return;
     let pixels = this.cache.get(key);
     if (!pixels) {
-      pixels = paint(this.sprite, composeGrid(this.sprite, state), this.accent);
+      const grid = this.peek ? peekGrid(this.sprite, state) : composeGrid(this.sprite, state);
+      pixels = paint(this.sprite, grid, this.accent);
       this.cache.set(key, pixels);
     }
     this.image.data.set(pixels);

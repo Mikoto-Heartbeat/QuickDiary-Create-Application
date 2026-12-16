@@ -3,18 +3,19 @@
 from datetime import datetime
 import sqlite3
 
-from PySide6.QtCore import QEvent, QTimer, Qt
+from PySide6.QtCore import QEvent, QPointF, QTimer, Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from config.settings import AUTOSAVE_MS, JST
 from models.diary import list_diary_dates, load_all_diaries, load_diary, save_diary
 from pages.dia_widget import DiaPanel
+from pages.pulse_widgets import DiaryPage, PulseOverlay
 from services.dia import completion_reaction, reaction_for
 from services.emotions import BY_KEY, analyze_entry
-from services.growth import build_map, make_personality, make_theme, stylesheet
+from services.growth import build_map, drop_color, make_personality, make_theme, pool_colors, stylesheet
 
 # 夜に答える3つの質問（DB の列名, 画面に出す質問）。2026-12-15 みことさん決定。
 # 列名は以前の3項目のものを使い回している（good=達成、improve=惜しかった、tomorrow=明日）。
@@ -43,6 +44,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self._build_diary()
         self._build_history()
+        # 「これで完了」のときの ドクン、ドクン → ぽちゃん（ウィンドウ全体にかぶせる）
+        self.pulse = PulseOverlay(self)
+        self.diary_page.set_pool(pool_colors(load_all_diaries()))
 
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
@@ -60,22 +64,33 @@ class MainWindow(QMainWindow):
         self._refresh_history()
 
     def _build_diary(self) -> None:
-        page = QWidget()
+        # うしろに日記の滴だまりを描くページ
+        page = DiaryPage()
+        self.diary_page = page
         layout = QVBoxLayout(page)
         self.diary_date = QLabel(f"今夜のダイアリー　{self.entry_date}")
         layout.addWidget(self.diary_date)
-        self.dia = DiaPanel()
-        layout.addWidget(self.dia)
         # 育つ日記：よく出てくる気持ちと、ダイアの今の性格
         self.growth_summary = QLabel()
         self.growth_summary.setObjectName("growthSummary")
         self.growth_summary.setWordWrap(True)
         layout.addWidget(self.growth_summary)
+        # ダイアの段（吹き出し）。ダイアの絵は記入欄の上の縁からのぞき込む
+        self.dia = DiaPanel(page)
+        layout.addWidget(self.dia)
+        layout.setSpacing(6)
 
-        # 3つの質問は1つずつ表示する。Tab で次へ、Shift+Tab で前へ（ボタンでも移動できる）
+        # 記入欄：ウィンドウのおよそ半分の大きさ。3つの質問は1つずつ表示する。
+        # Tab で次へ、Shift+Tab で前へ（ボタンでも移動できる）
+        self.card = QFrame()
+        self.card.setObjectName("diaryCard")
+        self.card.installEventFilter(self)
+        card_layout = QVBoxLayout(self.card)
+        card_layout.setContentsMargins(16, 14, 16, 14)
+        layout.addWidget(self.card, 1)
         self.step_count = QLabel()
         self.step_count.setObjectName("stepCount")
-        layout.addWidget(self.step_count)
+        card_layout.addWidget(self.step_count)
         self.steps = QStackedWidget()
         self.answers: dict[str, QTextEdit] = {}
         for key, question in QUESTIONS:
@@ -92,10 +107,10 @@ class MainWindow(QMainWindow):
             self.answers[key] = editor
             step_layout.addWidget(editor, 1)
             self.steps.addWidget(step)
-        layout.addWidget(self.steps, 1)
+        card_layout.addWidget(self.steps, 1)
         hint = QLabel("Tab キーで次の質問へ、Shift + Tab で前の質問へ")
         hint.setObjectName("stepHint")
-        layout.addWidget(hint)
+        card_layout.addWidget(hint)
 
         actions = QHBoxLayout()
         self.prev_button = QPushButton("← もどる")
@@ -110,7 +125,7 @@ class MainWindow(QMainWindow):
         actions.addStretch(1)
         actions.addWidget(self.next_button)
         actions.addWidget(self.complete_button)
-        layout.addLayout(actions)
+        card_layout.addLayout(actions)
         self._show_step(0, focus=False)
 
         self.save_status = QLabel("このMacに自動保存します")
@@ -143,7 +158,19 @@ class MainWindow(QMainWindow):
         if focus:
             self.answers[QUESTIONS[index][0]].setFocus()
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if not hasattr(self, "pulse"):
+            return
+        # 記入欄はウィンドウの高さのおよそ半分
+        self.card.setMinimumHeight(int(self.height() * 0.5))
+        if self.pulse.running:
+            self.pulse.setGeometry(self.rect())
+
     def eventFilter(self, watched, event) -> bool:
+        # 記入欄が動いたり大きさが変わったら、ダイアを縁からのぞかせ直す
+        if watched is self.card and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self.dia.place_picture(self.card.x(), self.card.y())
         # 質問の入力欄で Tab → 次の質問、Shift+Tab → 前の質問（最後の Tab は「これで完了」ボタンへ）
         if event.type() == QEvent.Type.KeyPress and watched in self.answers.values():
             index = self.steps.currentIndex()
@@ -200,6 +227,7 @@ class MainWindow(QMainWindow):
         self._personality = make_personality(emotion_map)
         theme = make_theme(emotion_map)
         self.dia.set_growth(self._personality, theme.accent)
+        self.dia.bubble.set_colors(theme.panel, theme.accent)
         style = stylesheet(theme)
         if style != self._style:  # 変わったときだけ塗り直す（入力中のちらつき防止）
             self._style = style
@@ -289,6 +317,7 @@ class MainWindow(QMainWindow):
         self._show_step(0, focus=False)
         self._celebration = None
         self._building = False
+        self.diary_page.set_pool(pool_colors(load_all_diaries()))
         self.save_status.setText(
             LOADED_DIARY_MESSAGE if self._has_answers(values) else EMPTY_DIARY_MESSAGE
         )
@@ -333,7 +362,19 @@ class MainWindow(QMainWindow):
         )
         self.dia.show_reaction(self._celebration)
         self.dia.celebrate()
+        self._play_pulse(drop_color(self._current_answers()))
         self.save_status.setText("今夜の日記が完了しました。また明日ね。")
+
+    def _play_pulse(self, color: str) -> None:
+        """画面の色がドクン、ドクンと2回広がって戻り、今夜の日記の色の滴が1つ、滴だまりに落ちる。"""
+        if self.pulse.running:
+            return
+        card = self.card.geometry()
+        center = QPointF(self.card.mapTo(self, card.center() - card.topLeft()))
+        picture = self.dia.picture
+        drop_x = picture.mapTo(self, picture.rect().center()).x()
+        drop_from = self.card.mapTo(self, self.card.rect().topLeft()).y()
+        self.pulse.play(self.diary_page, color, pool_colors(load_all_diaries()), center, drop_x, drop_from)
 
     def closeEvent(self, event) -> None:
         if self.save_timer.isActive():
