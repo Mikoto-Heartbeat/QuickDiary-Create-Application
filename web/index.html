@@ -20,7 +20,7 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <!-- 日記の滴だまり：日記の数だけ、画面の下にうっすらたまって残る -->
+  <!-- 日記の滴だまり：日記の数だけ、画面の下にうっすらたまって残る。完了したときの虹色のしずくも、ここ（いちばん奥）を落ちる -->
   <canvas id="poolCanvas" class="pool-canvas" aria-hidden="true"></canvas>
   <main>
     <section id="diaryPage" class="page" aria-labelledby="diaryDate">
@@ -81,7 +81,7 @@
   </nav>
   <!-- ダイアをドラッグして落としたとき、画面全体を使って動かす舞台 -->
   <div id="diaStage" class="dia-stage" aria-hidden="true"></div>
-  <!-- 「これで完了」のときの、ドクン、ドクン（画面の色の鼓動）と、落ちていく日記の滴 -->
+  <!-- 「これで完了」で、しずくが着地した瞬間の「ドクン」（画面の色の鼓動、1回だけ） -->
   <canvas id="pulseCanvas" class="pulse-canvas" aria-hidden="true" hidden></canvas>
 </body>
 </html>

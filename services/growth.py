@@ -227,6 +227,16 @@ QPushButton:disabled {{ background: {theme.panel}; color: #8a8a96; border: 1px s
 """
 
 
+def see_through_stylesheet(theme: Theme) -> str:
+    """「これで完了」の虹色のしずくが後ろを落ちている間だけ足す、記入欄を少し透けさせる指定。"""
+    panel = theme.panel.lstrip("#")
+    r, g, b = (int(panel[i:i + 2], 16) for i in (0, 2, 4))
+    return f"""
+QFrame#diaryCard {{ background: rgba({r}, {g}, {b}, 90); }}
+QFrame#diaryCard QTextEdit {{ background: rgba(255, 255, 255, 77); }}
+"""
+
+
 # ---------------------------------------------------------------- ダイアの性格
 
 @dataclass(frozen=True)

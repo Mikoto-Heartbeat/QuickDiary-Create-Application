@@ -36,7 +36,7 @@ main {
 
 h1 { font-size: 1.15rem; margin: 4px 0 12px; }
 
-/* 日記の滴だまり（いちばん奥）と、完了したときの鼓動・滴（いちばん手前） */
+/* 日記の滴だまりと、完了したときに落ちる虹色のしずく（いちばん奥）。着地の「ドクン」（いちばん手前） */
 .pool-canvas, .pulse-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
 .pool-canvas { z-index: 0; }
 .pulse-canvas { z-index: 30; }
@@ -107,6 +107,11 @@ main { position: relative; z-index: 1; }
   border-radius: calc(var(--radius) + 8px);
   padding: 6px 14px 14px;
 }
+/* 虹色のしずくが後ろを落ちている間だけ、記入欄を少し透けさせて、しずくが見えるようにする */
+.diary-card, .diary-card textarea { transition: background-color 0.25s ease-out; }
+body.see-through .diary-card { background-color: color-mix(in srgb, var(--panel) 35%, transparent); }
+body.see-through .diary-card textarea { background-color: rgba(255, 255, 255, 0.3); }
+
 .diary-card .steps { flex: 1 1 auto; display: flex; flex-direction: column; }
 .diary-card .step:not([hidden]) { flex: 1 1 auto; display: flex; flex-direction: column; }
 .diary-card textarea { flex: 1 1 auto; min-height: 7em; resize: none; }
