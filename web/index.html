@@ -30,14 +30,32 @@
       </div>
       <p id="growthSummary" class="growth-summary"></p>
 
+      <!-- 3つの質問は1つずつ表示する。左右スワイプ・「つぎへ」「もどる」・Tab / Shift+Tab で移動 -->
       <form id="diaryForm" autocomplete="off">
-        <label for="q-good">達成したことは？</label>
-        <textarea id="q-good" data-key="good" rows="2" placeholder="ひとことでOK"></textarea>
-        <label for="q-improve">惜しかったことは？</label>
-        <textarea id="q-improve" data-key="improve" rows="2" placeholder="ひとことでOK"></textarea>
-        <label for="q-tomorrow">明日やりたいことは？</label>
-        <textarea id="q-tomorrow" data-key="tomorrow" rows="2" placeholder="ひとことでOK"></textarea>
-        <button id="completeButton" type="submit" class="primary">これで完了</button>
+        <div class="step-head">
+          <span id="stepCount" class="step-count" aria-live="polite">1 / 3</span>
+          <span class="step-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+        <div id="steps" class="steps">
+          <div class="step" data-step="0">
+            <label for="q-good">達成したことは？</label>
+            <textarea id="q-good" data-key="good" rows="3" placeholder="ひとことでOK"></textarea>
+          </div>
+          <div class="step" data-step="1" hidden>
+            <label for="q-improve">惜しかったことは？</label>
+            <textarea id="q-improve" data-key="improve" rows="3" placeholder="ひとことでOK"></textarea>
+          </div>
+          <div class="step" data-step="2" hidden>
+            <label for="q-tomorrow">明日やりたいことは？</label>
+            <textarea id="q-tomorrow" data-key="tomorrow" rows="3" placeholder="ひとことでOK"></textarea>
+          </div>
+        </div>
+        <p class="step-hint">左右にスワイプで、つぎ・まえの質問へ</p>
+        <div class="step-nav">
+          <button id="prevStep" type="button" class="secondary">← もどる</button>
+          <button id="nextStep" type="button" class="primary">つぎへ →</button>
+          <button id="completeButton" type="submit" class="primary" hidden>これで完了</button>
+        </div>
       </form>
       <p id="saveStatus" class="status" aria-live="polite">この iPhone の中に自動保存します</p>
       <button id="saveRetry" type="button" class="primary" hidden>日記の保存を再試行</button>
@@ -55,5 +73,7 @@
     <button type="button" data-page="diaryPage" aria-current="page">今夜の日記</button>
     <button type="button" data-page="historyPage">過去の日記</button>
   </nav>
+  <!-- ダイアをドラッグして落としたとき、画面全体を使って動かす舞台 -->
+  <div id="diaStage" class="dia-stage" aria-hidden="true"></div>
 </body>
 </html>

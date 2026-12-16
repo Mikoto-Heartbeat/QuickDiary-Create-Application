@@ -3,10 +3,10 @@
 from datetime import datetime
 import sqlite3
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
-    QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from config.settings import AUTOSAVE_MS, JST
@@ -72,22 +72,46 @@ class MainWindow(QMainWindow):
         self.growth_summary.setWordWrap(True)
         layout.addWidget(self.growth_summary)
 
+        # 3つの質問は1つずつ表示する。Tab で次へ、Shift+Tab で前へ（ボタンでも移動できる）
+        self.step_count = QLabel()
+        self.step_count.setObjectName("stepCount")
+        layout.addWidget(self.step_count)
+        self.steps = QStackedWidget()
         self.answers: dict[str, QTextEdit] = {}
         for key, question in QUESTIONS:
-            layout.addWidget(QLabel(question))
+            step = QWidget()
+            step_layout = QVBoxLayout(step)
+            step_layout.setContentsMargins(0, 0, 0, 0)
+            title = QLabel(question)
+            title.setObjectName("stepQuestion")
+            step_layout.addWidget(title)
             editor = QTextEdit()
             editor.setPlaceholderText("ひとことでOK")
             editor.setAccessibleName(question)
+            editor.installEventFilter(self)
             self.answers[key] = editor
-            layout.addWidget(editor, 1)
+            step_layout.addWidget(editor, 1)
+            self.steps.addWidget(step)
+        layout.addWidget(self.steps, 1)
+        hint = QLabel("Tab キーで次の質問へ、Shift + Tab で前の質問へ")
+        hint.setObjectName("stepHint")
+        layout.addWidget(hint)
 
         actions = QHBoxLayout()
+        self.prev_button = QPushButton("← もどる")
+        self.prev_button.clicked.connect(lambda: self._show_step(self.steps.currentIndex() - 1))
+        self.next_button = QPushButton("つぎへ →")
+        self.next_button.setObjectName("nextButton")
+        self.next_button.clicked.connect(lambda: self._show_step(self.steps.currentIndex() + 1))
         self.complete_button = QPushButton("これで完了")
         self.complete_button.setObjectName("completeButton")
         self.complete_button.clicked.connect(self._complete_today)
-        actions.addWidget(self.complete_button)
+        actions.addWidget(self.prev_button)
         actions.addStretch(1)
+        actions.addWidget(self.next_button)
+        actions.addWidget(self.complete_button)
         layout.addLayout(actions)
+        self._show_step(0, focus=False)
 
         self.save_status = QLabel("このMacに自動保存します")
         layout.addWidget(self.save_status)
@@ -106,6 +130,36 @@ class MainWindow(QMainWindow):
         self.save_status.setText(
             LOADED_DIARY_MESSAGE if self._has_answers(values) else EMPTY_DIARY_MESSAGE
         )
+
+    def _show_step(self, index: int, focus: bool = True) -> None:
+        """質問を1つだけ表示する。入力した内容は、ほかの質問を見ている間も消えない。"""
+        index = max(0, min(len(QUESTIONS) - 1, index))
+        self.steps.setCurrentIndex(index)
+        self.step_count.setText(f"{index + 1} / {len(QUESTIONS)}　" + "●" * (index + 1) + "○" * (len(QUESTIONS) - index - 1))
+        last = index == len(QUESTIONS) - 1
+        self.prev_button.setEnabled(index > 0)
+        self.next_button.setVisible(not last)
+        self.complete_button.setVisible(last)
+        if focus:
+            self.answers[QUESTIONS[index][0]].setFocus()
+
+    def eventFilter(self, watched, event) -> bool:
+        # 質問の入力欄で Tab → 次の質問、Shift+Tab → 前の質問（最後の Tab は「これで完了」ボタンへ）
+        if event.type() == QEvent.Type.KeyPress and watched in self.answers.values():
+            index = self.steps.currentIndex()
+            if event.key() == Qt.Key.Key_Backtab or (
+                event.key() == Qt.Key.Key_Tab and event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            ):
+                if index > 0:
+                    self._show_step(index - 1)
+                return True
+            if event.key() == Qt.Key.Key_Tab:
+                if index < len(QUESTIONS) - 1:
+                    self._show_step(index + 1)
+                else:
+                    self.complete_button.setFocus()
+                return True
+        return super().eventFilter(watched, event)
 
     def _fill_diary(self, values: dict[str, str]) -> None:
         for key, editor in self.answers.items():
@@ -232,6 +286,7 @@ class MainWindow(QMainWindow):
         self._building = True
         values = load_diary(today)
         self._fill_diary(values)
+        self._show_step(0, focus=False)
         self._celebration = None
         self._building = False
         self.save_status.setText(
@@ -266,7 +321,7 @@ class MainWindow(QMainWindow):
         """すぐ保存して、ダイアに喜んでもらう。空欄なら書くよう促すだけにする。"""
         if not self._has_answers(self._current_answers()):
             self.save_status.setText("どれか1つの質問に、ひとことだけ答えてみましょう。")
-            self.answers[QUESTIONS[0][0]].setFocus()
+            self._show_step(0)
             return
         self.save_timer.stop()
         if not self._save():

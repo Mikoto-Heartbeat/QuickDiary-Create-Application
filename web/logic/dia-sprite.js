@@ -223,6 +223,175 @@ export function routine(mode, p) {
   return [...calm, ...calm, ...calm, ...yawnTimeline(p)];
 }
 
+// ---------------------------------------------------------------- さわったときの反応
+// （Mac 版 services/dia_motion.py と同じ計算。tests/test_dia_motion.py で一致を確かめる）
+
+// 連打：DIZZY_WINDOW_MS ミリ秒のあいだに DIZZY_TAPS 回たたくと、目を回す
+export const DIZZY_TAPS = 5;
+export const DIZZY_WINDOW_MS = 1500;
+
+// たたいた時刻（ミリ秒）の一覧から、"poke"（つつかれた）か "dizzy"（目を回す）を決める
+export function tapKind(tapTimes) {
+  if (!tapTimes.length) return "poke";
+  const last = tapTimes[tapTimes.length - 1];
+  const recent = tapTimes.filter((t) => last - t < DIZZY_WINDOW_MS);
+  return recent.length >= DIZZY_TAPS ? "dizzy" : "poke";
+}
+
+const timer = (p) => {
+  const t = tempoOf(p);
+  return (v) => Math.round(v / t);
+};
+
+// 1回つつかれた：「わっ」とびっくりして、ぴょこっと跳ねる
+export function pokeTimeline(p) {
+  const ms = timer(p);
+  const steps = [
+    { ms: ms(90), state: { eyes: "wide", mouth: "o", fx: [["pop"]] } },
+    { ms: ms(130), state: { eyes: "wide", mouth: "o", y: -2, ahoge: "1", fx: [["pop"]] } },
+    { ms: ms(120), state: { eyes: "open", mouth: "o", y: -1, ahoge: "2" } },
+  ];
+  if (p.energy > 0.3) steps.push({ ms: ms(140), state: { eyes: "happy", mouth: "open", y: -2, ahoge: "1", fx: [["sparkle"]] } });
+  if (p.warmth > 0.3) steps.push({ ms: ms(600), state: { eyes: "happy", mouth: "smile", fx: [["heart"]] } });
+  else if (p.support > 0.3) steps.push({ ms: ms(600), state: { eyes: "open", mouth: "smile", headX: 1 } });
+  steps.push({ ms: ms(400), state: { eyes: "happy", mouth: "smile" } });
+  return steps;
+}
+
+// 連打された：目がぐるぐる、頭の上を星が回る。ふらふらしてから、性格ごとに立ち直る
+export function dizzyTimeline(p) {
+  const ms = timer(p);
+  const spins = 3 + Math.round(2 * p.support); // 寄り添い型は、ちょっと長めにふらふら
+  const steps = [{ ms: ms(140), state: { eyes: "dizzy", mouth: "o", y: 1, fx: [["pop"]] } }];
+  const sway = [-1, 0, 1, 0];
+  for (let i = 0; i < spins * 3; i++) {
+    steps.push({ ms: ms(130), state: {
+      eyes: "spiral", mouth: "wavy", headX: sway[i % 4], ahoge: String(i % 3), fx: [[`dizzy.${(i % 3) + 1}`]],
+    } });
+  }
+  steps.push(
+    { ms: ms(260), state: { eyes: "closed", mouth: "wavy", headY: 1 } },
+    { ms: ms(260), state: { eyes: "half", mouth: "o", fx: [["sweat"]] } },
+  );
+  if (p.energy > 0.3) {
+    steps.push(
+      { ms: ms(100), state: { eyes: "closed", headX: -1, ahoge: "2" } },
+      { ms: ms(100), state: { eyes: "closed", headX: 1, ahoge: "1" } },
+      { ms: ms(160), state: { eyes: "open", mouth: "open", y: -2, fx: [["sparkle"]] } },
+    );
+  }
+  if (p.warmth > 0.3) steps.push({ ms: ms(700), state: { eyes: "happy", mouth: "smile", fx: [["heart"]] } });
+  steps.push({ ms: ms(500), state: { eyes: "open", mouth: "smile" } });
+  return steps;
+}
+
+// つかまれてぶら下がっている間（くり返す）：手をばたばた
+export function dangleTimeline(p) {
+  const ms = timer(p);
+  return [
+    { ms: ms(160), state: { eyes: "wide", mouth: "o", armL: "up1", armR: "up2", headX: -1, ahoge: "1" } },
+    { ms: ms(160), state: { eyes: "wide", mouth: "o", armL: "up2", armR: "up1", headX: 1, ahoge: "2" } },
+  ];
+}
+
+// はしごを登っている間（くり返す）：右手・左手を交互に上へ
+export function climbTimeline(p) {
+  const ms = timer(p);
+  const face = { eyes: p.support <= 0.3 ? "squeeze" : "closed", mouth: "o" };
+  return [
+    { ms: ms(200), state: { ...face, armL: "up2", armR: "up1", fx: [["sweat"]] } },
+    { ms: ms(200), state: { ...face, armL: "up1", armR: "up2", y: -1, fx: [["sweat"]] } },
+  ];
+}
+
+// 登りきって元の場所にもどった：「ふぅ」とひと息、それから性格ごとのしめくくり
+export function backTimeline(p) {
+  const ms = timer(p);
+  const steps = [
+    { ms: ms(350), state: { eyes: "closed", mouth: "o", fx: [["sweat"], ["breath.1"]] } },
+    { ms: ms(300), state: { eyes: "closed", mouth: "smile", fx: [["sweat"]] } },
+  ];
+  if (p.energy > 0.3) steps.push({ ms: ms(300), state: { eyes: "happy", mouth: "open", armL: "up2", armR: "up2", y: -2, fx: [["sparkle"]] } });
+  if (p.warmth > 0.3) steps.push({ ms: ms(700), state: { eyes: "happy", mouth: "smile", fx: [["heart"]] } });
+  if (p.support > 0.3) {
+    steps.push(
+      { ms: ms(400), state: { eyes: "happy", mouth: "smile", headY: 1 } },
+      { ms: ms(300), state: { eyes: "open", mouth: "smile" } },
+    );
+  }
+  steps.push({ ms: ms(500), state: { eyes: "happy", mouth: "smile" } });
+  return steps;
+}
+
+// ドラッグして放したあとの「落ちる → はしごで登ってくる」の位置（画面の点＝px）
+export const FALL_GRAVITY = 0.003; // px / ミリ秒²（だんだん速く落ちる）
+export const LADDER_WAIT_MS = 450; // 画面の外に消えてから、はしごが出てくるまで
+export const LADDER_RISE_MS = 350; // はしごが下からのびてくる時間
+export const CLIMB_MAX_MS = 2600;  // 登るのにかける時間の上限
+
+// 登る速さ（px / ミリ秒）。元気な子ほど速い
+export function climbSpeed(p) {
+  return 0.22 * tempoOf(p);
+}
+
+function timelineState(timeline, elapsed) {
+  let t = elapsed;
+  for (const step of timeline) {
+    if (t < step.ms) return step.state;
+    t -= step.ms;
+  }
+  return timeline[timeline.length - 1].state;
+}
+
+// 放してから t ミリ秒後のダイアの位置と見た目。
+// start：放したときのダイアの上端、floor：ここより下に行くと画面から消える、home：元の上端。
+// phase は "fall"（落ちている）/"wait"（画面の外）/"climb"（登っている）/"done"（もどった）。
+// ladder ははしごの上端（出ていないときは null）。
+export function dropFrame(p, time, start, floor, home) {
+  let t = time;
+  const distance = Math.max(floor - start, 0);
+  const fallMs = Math.sqrt((2 * distance) / FALL_GRAVITY);
+  const fallen = { eyes: "squeeze", mouth: "open", armL: "up2", armR: "up2", ahoge: "1", fx: [["sweat"]] };
+  if (t < fallMs) {
+    return { phase: "fall", y: Math.round(start + (FALL_GRAVITY * t * t) / 2), atHome: false, ladder: null, state: fallen };
+  }
+  t -= fallMs;
+  if (t < LADDER_WAIT_MS + LADDER_RISE_MS) {
+    const rise = Math.max(t - LADDER_WAIT_MS, 0) / LADDER_RISE_MS;
+    return {
+      phase: "wait", y: Math.round(floor), atHome: true,
+      ladder: rise > 0 ? Math.round(floor - (floor - home) * rise) : null, state: fallen,
+    };
+  }
+  t -= LADDER_WAIT_MS + LADDER_RISE_MS;
+  const speed = Math.max(climbSpeed(p), (floor - home) / CLIMB_MAX_MS);
+  const climbMs = (floor - home) / speed;
+  if (t < climbMs) {
+    const climb = climbTimeline(p);
+    const total = climb.reduce((sum, s) => sum + s.ms, 0);
+    return { phase: "climb", y: Math.round(floor - speed * t), atHome: true, ladder: Math.round(home), state: timelineState(climb, t % total) };
+  }
+  return { phase: "done", y: Math.round(home), atHome: true, ladder: null, state: { eyes: "open" } };
+}
+
+// はしごのドット絵（幅48・高さ height ドット）。R=木の色、r=影、K=線
+export function ladderRows(height) {
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = new Array(48).fill(".");
+    if (y % 6 === 2 || y % 6 === 3) {
+      const c = y % 6 === 2 ? "R" : "r";
+      row[12] = "K";
+      for (let x = 13; x < 35; x++) row[x] = c;
+      row[35] = "K";
+    }
+    for (const [x, c] of [[11, "K"], [12, "R"], [13, "r"], [14, "K"], [33, "K"], [34, "R"], [35, "r"], [36, "K"]]) row[x] = c;
+    rows.push(row.join(""));
+  }
+  if (rows.length) rows[0] = rows[0].slice(0, 11) + "KKKK" + rows[0].slice(15, 33) + "KKKK" + rows[0].slice(37);
+  return rows;
+}
+
 // ---------------------------------------------------------------- 画面に出す
 
 export class DiaAnimator {
@@ -241,6 +410,7 @@ export class DiaAnimator {
     this.elapsed = 0;
     this.last = null;
     this.shownKey = null;
+    this.override = null;
   }
 
   setAccent(accent) {
@@ -290,6 +460,10 @@ export class DiaAnimator {
         next();
       } else if (this.loop) this.elapsed %= total;
       else this.elapsed = total - 1;
+    }
+    if (this.override) {
+      this.draw(this.override); // ドラッグ中・落下中は、画面側が決めた見た目を出す
+      return;
     }
     const state = this.still ? this.timeline[0].state : this.stateAt(this.elapsed);
     this.draw(state || this.timeline[this.timeline.length - 1].state);

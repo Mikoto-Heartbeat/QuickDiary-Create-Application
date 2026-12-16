@@ -203,6 +203,10 @@ QTabBar::tab {{
 }}
 QTabBar::tab:selected {{ background: {theme.primary}; color: #ffffff; }}
 QLabel#growthSummary {{ font-weight: {weight}; }}
+QLabel#stepCount {{ color: {theme.primary}; font-weight: bold; }}
+QLabel#stepQuestion {{ font-weight: bold; font-size: 16px; }}
+QLabel#stepHint {{ font-size: 11px; }}
+QPushButton:disabled {{ background: {theme.panel}; color: #8a8a96; border: 1px solid {theme.accent}; }}
 """
 
 

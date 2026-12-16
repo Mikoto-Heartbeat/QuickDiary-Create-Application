@@ -5,6 +5,8 @@
 - 今夜まだ書いていない（waiting）：のんびりしながら、ときどき手招きとあくび
 - 書いた（happy）：のんびりして、ときどきあくび
 - 「これで完了」を押した直後：ばんざいジャンプで喜んでから happy にもどる
+- クリック：びっくりして跳ねる。すばやく5回クリックすると目を回す
+- ドラッグして放す：ウィンドウの下へ落ちて消え、はしごで元の場所まで登ってくる
 動きの速さやしぐさは、育った性格（元気さ・おだやかさ・寄り添い度）で変わる。
 
 sprite.json が読めないときだけ、以前の方式で assets/dia/ の画像を表示する。
@@ -13,11 +15,12 @@ sprite.json が読めないときだけ、以前の方式で assets/dia/ の画�
 どれもなければ仮の顔文字を表示する。
 """
 
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QSize, Qt, QTimer
-from PySide6.QtGui import QImage, QImageReader, QMovie, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QSize, Qt, QTimer
+from PySide6.QtGui import QImage, QImageReader, QMovie, QPainter, QPixmap
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from services import dia_motion
 from services.dia import DiaReaction
@@ -28,8 +31,11 @@ PIXEL_SCALE = 3
 # 画像を収める枠（幅×高さ）。48×48 ドットを3倍にした大きさ。
 FRAME_WIDTH = 144
 FRAME_HEIGHT = 144
-# アニメの見た目を確かめる間隔（ミリ秒）
+# アニメの見た目を確かめる間隔（ミリ秒）。落ちる・登る間はなめらかにするため短くする
 TICK_MS = 40
+ACT_TICK_MS = 16
+# これ以上マウスを動かしたらドラッグとみなす（px）
+DRAG_START_PX = 10
 
 
 def find_image(state: str, asset_dir: Path = ASSET_DIR) -> Path | None:
@@ -45,6 +51,55 @@ def fit_size(original: QSize) -> QSize:
     if original.isEmpty():
         return QSize(FRAME_WIDTH, FRAME_HEIGHT)
     return original.scaled(FRAME_WIDTH, FRAME_HEIGHT, Qt.AspectRatioMode.KeepAspectRatio)
+
+
+class DiaStage(QWidget):
+    """ドラッグ・落下・はしごの間だけ、ウィンドウ全体にかぶせてダイアを描く透明な舞台。"""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.pixmap: QPixmap | None = None
+        self.where = QPoint()
+        self.ladder: tuple[int, int] | None = None  # (左端, 上端)
+        self._ladder_cache: dict[int, QPixmap] = {}
+        self.palette_colors: dict[str, str] = {}
+        self.hide()
+
+    def show_frame(self, pixmap: QPixmap, x: int, y: int, ladder: tuple[int, int] | None = None) -> None:
+        self.setGeometry(self.parentWidget().rect())
+        self.pixmap, self.where, self.ladder = pixmap, QPoint(x, y), ladder
+        if self.isHidden():
+            self.show()
+        self.raise_()
+        self.update()
+
+    def _ladder_pixmap(self, height: int) -> QPixmap:
+        pixmap = self._ladder_cache.get(height)
+        if pixmap is None:
+            image = QImage(48, height, QImage.Format.Format_ARGB32)
+            image.fill(Qt.GlobalColor.transparent)
+            for y, row in enumerate(dia_motion.ladder_rows(height)):
+                for x, c in enumerate(row):
+                    if c != ".":
+                        image.setPixel(x, y, int("ff" + self.palette_colors[c][1:], 16))
+            pixmap = QPixmap.fromImage(image).scaled(
+                48 * PIXEL_SCALE, height * PIXEL_SCALE,
+                Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation,
+            )
+            self._ladder_cache = {height: pixmap}  # はしごの長さはほぼ同じなので、1つだけ覚えておく
+        return pixmap
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        if self.ladder is not None:  # はしごはダイアの後ろ
+            left, top = self.ladder
+            height = max(1, -(-(self.height() - top) // PIXEL_SCALE))
+            painter.drawPixmap(left, top, self._ladder_pixmap(height))
+        if self.pixmap is not None:
+            painter.drawPixmap(self.where, self.pixmap)
+        painter.end()
 
 
 class DiaPanel(QFrame):
@@ -81,6 +136,16 @@ class DiaPanel(QFrame):
         self.timer.timeout.connect(self._tick)
         self._shown_key = None
         self._pixmaps: dict[str, QPixmap] = {}
+        # さわったときの反応
+        self.loop = True
+        self.tap_times: list[float] = []
+        self.press: QPoint | None = None   # マウスを押した場所（ウィンドウの座標）
+        self.act: dict | None = None       # ドラッグ・落下・はしごの最中の情報
+        self.stage: DiaStage | None = None
+        self.picture.installEventFilter(self)
+        if self.sprite is not None:
+            self.picture.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.picture.setToolTip("クリックやドラッグで、ダイアにさわれます")
 
     # ---------------------------------------------------------------- ドット絵アニメ
 
@@ -92,7 +157,7 @@ class DiaPanel(QFrame):
         self.accent = accent
         self._pixmaps.clear()
         self._shown_key = None
-        if self.sprite is not None and self.state and self.after_timeline is None:
+        if self.sprite is not None and self.state and self.after_timeline is None and self.act is None:
             self._play(dia_motion.routine(self.state, self._traits()), loop=True)
 
     def celebrate(self) -> None:
@@ -118,6 +183,9 @@ class DiaPanel(QFrame):
             self.timer.start()
 
     def _tick(self) -> None:
+        if self.act is not None and self.act["phase"] == "drop":
+            self._tick_drop()
+            return
         if not self.timeline:
             return
         elapsed = self.clock.elapsed()
@@ -133,9 +201,17 @@ class DiaPanel(QFrame):
         self._draw(dia_motion.state_at(self.timeline, elapsed))
 
     def _draw(self, state: dict) -> None:
+        if self.act is not None:  # ドラッグ中は、舞台の上に描く
+            self.stage.show_frame(self._pixmap(state), self.act["x"], self.act["y"])
+            return
         key = repr(sorted(state.items()))
         if key == self._shown_key:
             return
+        self.picture.setPixmap(self._pixmap(state))
+        self._shown_key = key
+
+    def _pixmap(self, state: dict) -> QPixmap:
+        key = repr(sorted(state.items()))
         pixmap = self._pixmaps.get(key)
         if pixmap is None:
             size = self.sprite["size"]
@@ -146,8 +222,93 @@ class DiaPanel(QFrame):
                 Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation,
             )
             self._pixmaps[key] = pixmap
-        self.picture.setPixmap(pixmap)
-        self._shown_key = key
+        return pixmap
+
+    # ---------------------------------------------------------------- さわる
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is not self.picture or self.sprite is None or not self.state:
+            return super().eventFilter(watched, event)
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if self.act is None:
+                self.press = self._window_point(event)
+            return True
+        if kind == QEvent.Type.MouseMove and self.press is not None:
+            point = self._window_point(event)
+            if self.act is None and (point - self.press).manhattanLength() > DRAG_START_PX:
+                self._start_drag()
+            if self.act is not None and self.act["phase"] == "drag":
+                self.act["x"] = point.x() - self.act["grab"].x()
+                self.act["y"] = point.y() - self.act["grab"].y()
+                self._tick()
+            return True
+        if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            if self.press is not None:
+                self.press = None
+                if self.act is not None and self.act["phase"] == "drag":
+                    self._drop()
+                elif self.act is None:
+                    self.tap()
+            return True
+        return super().eventFilter(watched, event)
+
+    def _window_point(self, event) -> QPoint:
+        return self.picture.mapTo(self.window(), event.position().toPoint())
+
+    def _home(self) -> QPoint:
+        return self.picture.mapTo(self.window(), QPoint(0, 0))
+
+    def _play_once(self, timeline: list[dict]) -> None:
+        """1回だけの反応。終わったら今の様子（waiting / happy）のくり返しにもどる。"""
+        self._play(timeline, loop=False)
+        self.after_timeline = self.state
+
+    def tap(self, now_ms: float | None = None) -> str:
+        """クリックされた。すばやく連打されると目を回す。どちらの反応かを返す。"""
+        now = time.monotonic() * 1000 if now_ms is None else now_ms
+        self.tap_times = [t for t in self.tap_times if now - t < 3000] + [now]
+        kind = dia_motion.tap_kind(self.tap_times)
+        if kind == "dizzy":
+            self.tap_times = []
+            self._play_once(dia_motion.dizzy_timeline(self._traits()))
+        else:
+            self._play_once(dia_motion.poke_timeline(self._traits()))
+        return kind
+
+    def _start_drag(self) -> None:
+        if self.stage is None:
+            self.stage = DiaStage(self.window())
+            self.stage.palette_colors = self.sprite["palette"]
+        home = self._home()
+        self.act = {"phase": "drag", "grab": self.press - home, "x": home.x(), "y": home.y()}
+        self.picture.setPixmap(QPixmap())  # ダイアは舞台へ移る
+        self._shown_key = None
+        self.picture.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self._play(dia_motion.dangle_timeline(self._traits()), loop=True)
+
+    def _drop(self) -> None:
+        """放したら、ウィンドウの下へ落ちて消え、はしごで元の場所まで登ってくる。"""
+        self.act.update(phase="drop", start=self.act["y"], began=QElapsedTimer())
+        self.act["began"].start()
+        self.timer.setInterval(ACT_TICK_MS)
+        self._tick()
+
+    def _tick_drop(self) -> None:
+        home = self._home()
+        frame = dia_motion.drop_frame(
+            self._traits(), self.act["began"].elapsed(), self.act["start"], self.stage.height(), home.y(),
+        )
+        x = home.x() if frame["atHome"] else self.act["x"]
+        ladder = (home.x(), frame["ladder"]) if frame["ladder"] is not None else None
+        self.stage.show_frame(self._pixmap(frame["state"]), x, frame["y"], ladder)
+        if frame["phase"] != "done":
+            return
+        self.act = None
+        self.stage.hide()
+        self.timer.setInterval(TICK_MS)
+        self.picture.setCursor(Qt.CursorShape.OpenHandCursor)
+        self._play_once(dia_motion.back_timeline(self._traits()))
 
     # ---------------------------------------------------------------- 表示
 
@@ -156,7 +317,8 @@ class DiaPanel(QFrame):
         if self.sprite is not None:
             changed = reaction.state != self.state
             self.state = reaction.state
-            if changed and self.after_timeline is None:
+            # 反応やドラッグの最中なら、終わってから新しい様子にする
+            if changed and self.after_timeline is None and self.act is None:
                 self._play(dia_motion.routine(reaction.state, self._traits()), loop=True)
             return
         self.state = reaction.state
