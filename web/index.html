@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <!-- 日記をどこにも送らないよう、読み込み・通信はこのサイト自身だけに制限する -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="クイックダイアリーズ">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#eef1f5">
+  <title>クイックダイアリーズ</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <section id="diaryPage" class="page" aria-labelledby="diaryDate">
+      <h1 id="diaryDate">今夜のダイアリー</h1>
+
+      <div id="diaPanel" class="dia-panel">
+        <div id="diaPicture" class="dia-picture" role="img" aria-label="ダイアちゃん"></div>
+        <p id="diaMessage" class="dia-message" aria-live="polite"></p>
+      </div>
+      <p id="growthSummary" class="growth-summary"></p>
+
+      <form id="diaryForm" autocomplete="off">
+        <label for="q-good">達成したことは？</label>
+        <textarea id="q-good" data-key="good" rows="2" placeholder="ひとことでOK"></textarea>
+        <label for="q-improve">惜しかったことは？</label>
+        <textarea id="q-improve" data-key="improve" rows="2" placeholder="ひとことでOK"></textarea>
+        <label for="q-tomorrow">明日やりたいことは？</label>
+        <textarea id="q-tomorrow" data-key="tomorrow" rows="2" placeholder="ひとことでOK"></textarea>
+        <button id="completeButton" type="submit" class="primary">これで完了</button>
+      </form>
+      <p id="saveStatus" class="status" aria-live="polite">この iPhone の中に自動保存します</p>
+      <button id="saveRetry" type="button" class="primary" hidden>日記の保存を再試行</button>
+    </section>
+
+    <section id="historyPage" class="page" aria-labelledby="historyTitle" hidden>
+      <h1 id="historyTitle">過去の日記</h1>
+      <p id="historyStatus" class="status">保存した日記がここに表示されます。</p>
+      <div id="historyDetail" class="history-detail" aria-live="polite"></div>
+      <ul id="historyDates" class="history-dates" aria-label="日記の日付一覧"></ul>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="画面の切りかえ">
+    <button type="button" data-page="diaryPage" aria-current="page">今夜の日記</button>
+    <button type="button" data-page="historyPage">過去の日記</button>
+  </nav>
+</body>
+</html>
