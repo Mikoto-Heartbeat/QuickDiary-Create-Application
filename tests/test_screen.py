@@ -1,4 +1,4 @@
-"""Mac 版の画面が組み立てられ、「これで完了」で鼓動と滴の演出が動くかの確認（画面は出さない）。"""
+"""Mac 版の画面が組み立てられ、「これで完了」で虹色のしずく→ドクンの演出が動くかの確認（画面は出さない）。"""
 
 import os
 
@@ -45,12 +45,22 @@ def test_complete_plays_heartbeat_and_adds_a_drop(window):
     window._complete_today()
     assert window.pulse.running
     wait(300)
-    assert window.pulse.frame["beat"] > 0
+    # 1〜2. しずくはページの真ん中から、いちばん奥（ページ）に描かれて落ちる。記入欄は少し透ける
+    page = window.diary_page
+    assert page.drop is not None and page.drop["x"] == page.width() / 2
+    assert page.drop["y"] >= page.height() / 2 - 1
+    assert window.pulse.frame["beat"] == 0
+    assert "rgba(" in window.styleSheet()
+    beats = []
     for _ in range(80):
+        beats.append(window.pulse.frame["beat"])
         if not window.pulse.running:
             break
         wait(50)
     assert not window.pulse.running
+    # 3〜4. 着地したらドクン。終わったら記入欄は元どおり
+    assert max(beats) > 0.5
+    assert page.drop is None and window.styleSheet() == window._style
     assert window.diary_page.pool_level == pytest.approx(pulse.pool_ratio(1))
     # せりふは1文字ずつ。クリックすると全部出る
     window.dia.bubble.finish()

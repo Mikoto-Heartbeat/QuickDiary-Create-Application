@@ -13,7 +13,8 @@ import {
   peekHomeOffset, pokeTimeline, routine, tapKind, typingDelays,
 } from "./logic/dia-sprite.js";
 import {
-  BEAT_ALPHA, DROP_RADIUS, POOL_ALPHA, beatRadius, completionFrame, poolRatio, poolStops, poolWave, ripple,
+  BEAT_ALPHA, BEAT_MAX_RADIUS, DROP_RADIUS, POOL_ALPHA, beatRadius, completionFrame, poolRatio, poolStops, poolWave,
+  rainbowStops, ripple,
 } from "./logic/pulse.js";
 import { createStore } from "./logic/store.js";
 
@@ -44,7 +45,7 @@ let step = 0;                // いま表示している質問（0〜2）
 let tapTimes = [];           // ダイアをたたいた時刻（連打の判定用）
 let diaAct = null;           // ドラッグ・落下・はしごの最中の情報
 let speech = { text: "", timer: null }; // ダイアのせりふの文字送り
-let pool = { colors: [], level: 0, splash: null, rippleX: 0 }; // 日記の滴だまり
+let pool = { colors: [], level: 0, splash: null, rippleX: 0, drop: null }; // 日記の滴だまりと、落ちている虹色のしずく
 let pulsing = false;         // 「これで完了」の演出中
 
 function todayJst() {
@@ -469,7 +470,7 @@ function complete(event) {
   $("diaPanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-// ---------------------------------------------------------------- ドクン、ドクン と 日記の滴だまり
+// ---------------------------------------------------------------- 虹色のしずく → ドクン と 日記の滴だまり
 
 // 全画面のキャンバスを、画面の大きさ（くっきり見えるよう端末の画素数）に合わせる
 function fitCanvas(canvas) {
@@ -498,9 +499,11 @@ function poolSurface() {
   return window.innerHeight * (1 - pool.level);
 }
 
-// 画面の下の滴だまり。日記の数だけ高くなり、1日ずつの色が下から重なっている
+// 画面の下の滴だまり。日記の数だけ高くなり、1日ずつの色が下から重なっている。
+// 落ちている虹色のしずくも、このいちばん奥のキャンバスに描く（記入欄やダイアの後ろを落ちる）
 function drawPool() {
   const ctx = fitCanvas($("poolCanvas"));
+  if (pool.drop) drawDrop(ctx, pool.drop);
   if (!pool.colors.length || pool.level <= 0) return;
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -529,56 +532,67 @@ function drawPool() {
   ctx.globalAlpha = 1;
 }
 
-// 落ちていく滴（しずく形）。x, y は丸い部分の中心
-function drawDrop(ctx, x, y, color) {
-  const r = DROP_RADIUS;
-  ctx.fillStyle = color;
+// 虹色に光りながら落ちていく、大きなしずく（しずく形）。x, y は丸い部分の中心
+function drawDrop(ctx, { x, y, scale, t, glow }) {
+  const r = DROP_RADIUS * scale;
+  if (r <= 0.5) return;
+  const stops = rainbowStops(t);
+  const path = new Path2D();
+  path.moveTo(x, y - r * 2.3);
+  path.bezierCurveTo(x + r * 0.4, y - r * 1.4, x + r, y - r * 0.6, x + r, y);
+  path.arc(x, y, r, 0, Math.PI);
+  path.bezierCurveTo(x - r, y - r * 0.6, x - r * 0.4, y - r * 1.4, x, y - r * 2.3);
+  // まわりの光（虹のまん中の色で、きらきら強くなったり弱くなったり）
+  ctx.save();
+  ctx.shadowColor = stops[Math.floor(stops.length / 2)][1];
+  ctx.shadowBlur = r * 1.6 * glow;
+  const gradient = ctx.createLinearGradient(x - r, y - r * 2.3, x + r, y + r);
+  for (const [offset, color] of stops) gradient.addColorStop(offset, color);
+  ctx.fillStyle = gradient;
+  ctx.fill(path);
+  ctx.restore();
+  ctx.strokeStyle = `rgba(255, 255, 255, ${0.5 + 0.4 * glow})`; // 光のふち
+  ctx.lineWidth = 2;
+  ctx.stroke(path);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.75)"; // つやの点
   ctx.beginPath();
-  ctx.moveTo(x, y - r * 2.3);
-  ctx.bezierCurveTo(x + r * 0.4, y - r * 1.4, x + r, y - r * 0.6, x + r, y);
-  ctx.arc(x, y, r, 0, Math.PI);
-  ctx.bezierCurveTo(x - r, y - r * 0.6, x - r * 0.4, y - r * 1.4, x, y - r * 2.3);
-  ctx.fill();
-  ctx.strokeStyle = "rgba(43, 35, 70, 0.55)"; // ダイアの線と同じ色で、ふちどり
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
-  ctx.beginPath();
-  ctx.arc(x - r * 0.35, y - r * 0.2, r * 0.25, 0, Math.PI * 2);
+  ctx.ellipse(x - r * 0.4, y - r * 0.3, r * 0.2, r * 0.3, -0.4, 0, Math.PI * 2);
   ctx.fill();
 }
 
-// 「これで完了」：画面の色がドクン、ドクンと2回広がって戻り、今夜の日記の色の滴が1つ、滴だまりに落ちる
+// 「これで完了」：画面の真ん中から、大きなしずくが虹色に光りながらいちばん奥を落ちて、
+// 画面の下の滴だまりに着地。その瞬間に、今夜の気持ちの色で「ドクン」と1回だけ鼓動する
 function playCompletionPulse(color) {
   const levelBefore = pool.level;
   pool.colors = poolColors(store.loadAll());
   const levelAfter = poolRatio(pool.colors.length);
-  if (reduceMotion) {
+  const still = reduceMotion; // 「視差効果を減らす」：しずくは落とさず、ドクンを1回だけ（広がらない）
+  if (still) {
     pool.level = levelAfter;
     drawPool();
-    return;
   }
   const canvas = $("pulseCanvas");
   canvas.hidden = false;
   pulsing = true;
+  // しずくは記入欄の後ろを通るので、その間だけ記入欄を少し透けさせる
+  if (!still) document.body.classList.add("see-through");
   const began = performance.now();
   const frame = (now) => {
-    // 画面がスクロールしても、ダイアの手もとから落ちるように毎回はかり直す
-    const card = $("diaryForm").getBoundingClientRect();
-    const picture = $("diaPicture").getBoundingClientRect();
-    const centerX = card.left + card.width / 2;
-    const centerY = card.top + card.height / 2;
-    const dropX = picture.left + picture.width / 2;
-    pool.rippleX = dropX;
+    const t = now - began;
     const ctx = fitCanvas(canvas);
     const w = window.innerWidth;
     const h = window.innerHeight;
-    pool.level = levelBefore;
-    const dropTo = poolSurface();
-    const f = completionFrame(now - began, card.top, dropTo);
+    const dropX = w / 2;
+    pool.rippleX = dropX;
+    if (!still) pool.level = levelBefore;
+    const surface = poolSurface();
+    const f = completionFrame(t, h / 2, surface, still);
     if (f.beat > 0) {
-      const radius = beatRadius(f.beat) * Math.hypot(w, h);
-      const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+      // ドクン：着地したところから、今夜の気持ちの色が広がって戻る
+      const cx = still ? w / 2 : dropX;
+      const cy = still ? h / 2 : surface;
+      const radius = (still ? BEAT_MAX_RADIUS : beatRadius(f.beat)) * Math.hypot(w, h);
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
       gradient.addColorStop(0, color);
       gradient.addColorStop(1, `${color}00`);
       ctx.globalAlpha = BEAT_ALPHA * f.beat;
@@ -586,15 +600,19 @@ function playCompletionPulse(color) {
       ctx.fillRect(0, 0, w, h);
       ctx.globalAlpha = 1;
     }
-    if (f.drop !== null) drawDrop(ctx, dropX, f.drop, color);
-    pool.splash = f.splash;
-    pool.level = levelBefore + (levelAfter - levelBefore) * f.fill;
-    drawPool();
+    if (!still) {
+      pool.drop = f.drop !== null ? { x: dropX, y: f.drop, scale: f.scale, t, glow: f.glow } : null;
+      if (f.drop === null) document.body.classList.remove("see-through");
+      pool.splash = f.splash;
+      pool.level = levelBefore + (levelAfter - levelBefore) * f.fill;
+      drawPool();
+    }
     if (!f.done) {
       requestAnimationFrame(frame);
       return;
     }
     pulsing = false;
+    pool.drop = null;
     pool.splash = null;
     pool.level = levelAfter;
     drawPool();

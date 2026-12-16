@@ -32,8 +32,10 @@ ENTRIES = [
     {"good": "", "improve": "不安でつかれた", "tomorrow": "", "oneline": "いらいら"},
     {"good": "ありがとう", "improve": "", "tomorrow": "楽しみ", "oneline": ""},
 ]
-FRAMES = [[t, f, to] for t in range(0, 2600, 37) for f, to in ((300, 700), (100, 900), (500, 500))]
+FRAMES = [[t, f, to, still] for t in range(0, 2600, 37) for f, to in ((300, 700), (100, 900), (500, 500))
+          for still in (False, True)]
 COUNTS = [0, 1, 2, 7, 30, 31, 100, 365, 2000]
+RAINBOW_TIMES = [0, 1, 37, 133.3, 400, 799, 800, 1234.5, 5000, 99999]
 WAVES = [[x / 10, s] for x in range(11) for s in (None, 0, 0.3, 1)]
 
 
@@ -85,23 +87,56 @@ def test_typing_pauses_after_punctuation():
     assert dia_motion.typing_delays("") == []
 
 
-def test_heartbeat_beats_twice_then_rests():
-    levels = [pulse.heartbeat(t) for t in range(0, 1200, 10)]
+def test_heartbeat_beats_once_then_rests():
+    levels = [pulse.heartbeat(t) for t in range(-200, 1200, 10)]
     peaks = [i for i in range(1, len(levels) - 1) if levels[i - 1] < levels[i] >= levels[i + 1]]
-    assert len(peaks) == 2                      # ドクン、ドクン
-    assert levels[peaks[0]] > levels[peaks[1]]  # 2回目は少し弱い
+    assert len(peaks) == 1                      # ドクン（1回だけ）
     assert pulse.heartbeat(1200) == 0 and pulse.heartbeat(-5) == 0
 
 
-def test_drop_falls_then_fills_the_pool():
-    frames = [pulse.completion_frame(t, 200, 800) for t in range(0, 4000, 10)]
-    drops = [f["drop"] for f in frames if f["drop"] is not None]
-    assert drops == sorted(drops) and drops[0] == 200 and drops[-1] <= 800
-    fills = [f["fill"] for f in frames]
+def test_drop_appears_in_the_middle_falls_then_beats_on_landing():
+    middle, surface = 400, 800
+    frames = [(t, pulse.completion_frame(t, middle, surface)) for t in range(0, 4000, 10)]
+    falling = [(t, f) for t, f in frames if f["drop"] is not None]
+    drops = [f["drop"] for _, f in falling]
+    # 1. 画面の真ん中で、ぽわんとふくらんでから
+    assert drops[0] == middle and falling[0][1]["scale"] < 0.1
+    assert all(f["drop"] == middle for t, f in falling if t <= pulse.APPEAR_MS)
+    assert max(f["scale"] for _, f in falling) > 1  # 少しふくらみすぎてから戻る
+    assert falling[-1][1]["scale"] == 1
+    # 2. 虹色に光りながら下へ落ちる（落ちている間はドクンしない）
+    assert drops == sorted(drops) and drops[-1] <= surface
+    assert all(f["beat"] == 0 for _, f in falling)
+    assert len({f["hue"] for _, f in falling}) > 20
+    # 3. 着地して滴だまりが上がり、4. その瞬間にドクンが1回
+    landing = next(t for t, f in frames if f["drop"] is None)
+    after = [f for t, f in frames if t >= landing]
+    beats = [f["beat"] for f in after]
+    peaks = [i for i in range(1, len(beats) - 1) if beats[i - 1] < beats[i] >= beats[i + 1]]
+    assert len(peaks) == 1 and peaks[0] * 10 <= pulse.BEAT_PEAK_MS + 10
+    fills = [f["fill"] for _, f in frames]
     assert fills == sorted(fills) and fills[-1] == 1
-    assert frames[-1]["done"] and not frames[0]["done"]
-    first_drop = next(i for i, f in enumerate(frames) if f["drop"] is not None)
-    assert first_drop * 10 >= pulse.DROP_AT_MS  # 鼓動のあとに落ちる
+    assert frames[-1][1]["done"] and not frames[0][1]["done"]
+
+
+def test_rainbow_drop_shows_many_colors_and_moves():
+    stops = pulse.rainbow_stops(0)
+    assert len(stops) == pulse.RAINBOW_STOPS and stops[0][0] == 0 and stops[-1][0] == 1
+    assert len({color for _, color in stops}) == pulse.RAINBOW_STOPS
+    assert stops[0][1] == "#f65151"  # 赤からはじまる
+    assert pulse.rainbow_stops(200) != stops  # 時間とともに色がめぐる
+    assert all(0.5 <= pulse.glow(t) <= 1 for t in range(0, 1000, 7))
+
+
+def test_drop_is_bigger_than_before():
+    assert pulse.DROP_RADIUS >= 2 * 12
+
+
+def test_reduced_motion_only_beats_once_without_falling():
+    frames = [pulse.completion_frame(t, 400, 800, still=True) for t in range(0, 1000, 10)]
+    assert all(f["drop"] is None and f["fill"] == 1 and f["splash"] is None for f in frames)
+    assert frames[0]["beat"] == 0 and max(f["beat"] for f in frames) > 0.9
+    assert frames[-1]["done"]
 
 
 def test_pool_grows_with_each_diary_and_stays_faint():
@@ -126,7 +161,7 @@ def test_drop_color_follows_the_feelings_of_that_day():
 def test_web_matches_python():
     cases = personalities()[:12]
     payload = {"sprite": SPRITE, "personalities": cases, "states": STATES, "texts": TEXTS, "entries": ENTRIES,
-               "frames": FRAMES, "counts": COUNTS, "waves": WAVES}
+               "frames": FRAMES, "rainbowTimes": RAINBOW_TIMES, "counts": COUNTS, "waves": WAVES}
     output = subprocess.run(
         [NODE, str(ROOT / "tests" / "pulse_parity.mjs")],
         input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, check=True, encoding="utf-8",
@@ -144,17 +179,19 @@ def test_web_matches_python():
     assert web["typing"] == [dia_motion.typing_delays(t) for t in TEXTS]
     assert web["dropColors"] == [drop_color(e) for e in ENTRIES]
     assert web["poolColors"] == pool_colors({f"2026-12-{i + 1:02d}": e for i, e in enumerate(ENTRIES)})
-    for (t, _, _), (beat, radius) in zip(FRAMES, web["beats"]):
+    for (t, *_), (beat, radius) in zip(FRAMES, web["beats"]):
         assert beat == pytest.approx(pulse.heartbeat(t), abs=1e-12)
         assert radius == pytest.approx(pulse.beat_radius(pulse.heartbeat(t)), abs=1e-12)
-    for (t, f, to), frame in zip(FRAMES, web["frames"]):
-        expected = pulse.completion_frame(t, f, to)
+    for (t, f, to, still), frame in zip(FRAMES, web["frames"]):
+        expected = pulse.completion_frame(t, f, to, still)
         assert {k: frame[k] for k in ("drop", "done")} == {k: expected[k] for k in ("drop", "done")}, (t, f, to)
-        for key in ("beat", "fill"):
-            assert frame[key] == pytest.approx(expected[key], abs=1e-12)
+        for key in ("beat", "fill", "scale", "hue", "glow"):
+            assert frame[key] == pytest.approx(expected[key], abs=1e-9), (key, t, f, to, still)
         assert (frame["splash"] is None) == (expected["splash"] is None)
         if expected["splash"] is not None:
             assert frame["splash"] == pytest.approx(expected["splash"], abs=1e-12)
+    assert [[tuple(s) for s in stops] for stops in web["rainbows"]] == [pulse.rainbow_stops(t) for t in RAINBOW_TIMES]
+    assert web["appears"] == pytest.approx([pulse.appear(t) for t in RAINBOW_TIMES], abs=1e-12)
     assert web["ratios"] == pytest.approx([pulse.pool_ratio(n) for n in COUNTS], abs=1e-12)
     assert [tuple(s) for s in web["stops"]] == pulse.pool_stops(["#111111", "#222222", "#333333"])
     assert web["waves"] == pytest.approx([pulse.pool_wave(x, s) for x, s in WAVES], abs=1e-9)

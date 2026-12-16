@@ -3,7 +3,7 @@
 from datetime import datetime
 import sqlite3
 
-from PySide6.QtCore import QEvent, QPointF, QTimer, Qt
+from PySide6.QtCore import QEvent, QTimer, Qt
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
@@ -15,7 +15,9 @@ from pages.dia_widget import DiaPanel
 from pages.pulse_widgets import DiaryPage, PulseOverlay
 from services.dia import completion_reaction, reaction_for
 from services.emotions import BY_KEY, analyze_entry
-from services.growth import build_map, drop_color, make_personality, make_theme, pool_colors, stylesheet
+from services.growth import (
+    build_map, drop_color, make_personality, make_theme, pool_colors, see_through_stylesheet, stylesheet,
+)
 
 # 夜に答える3つの質問（DB の列名, 画面に出す質問）。2026-12-15 みことさん決定。
 # 列名は以前の3項目のものを使い回している（good=達成、improve=惜しかった、tomorrow=明日）。
@@ -39,13 +41,15 @@ class MainWindow(QMainWindow):
         self._celebration = None
         self._personality = None
         self._style = ""
+        self._theme = None
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self._build_diary()
         self._build_history()
-        # 「これで完了」のときの ドクン、ドクン → ぽちゃん（ウィンドウ全体にかぶせる）
+        # 「これで完了」のときの 虹色のしずく → ぽちゃん → ドクン（ドクンはウィンドウ全体にかぶせる）
         self.pulse = PulseOverlay(self)
+        self.pulse.see_through = self._see_through
         self.diary_page.set_pool(pool_colors(load_all_diaries()))
 
         self.save_timer = QTimer(self)
@@ -226,6 +230,7 @@ class MainWindow(QMainWindow):
         emotion_map = build_map(load_all_diaries(), today)
         self._personality = make_personality(emotion_map)
         theme = make_theme(emotion_map)
+        self._theme = theme
         self.dia.set_growth(self._personality, theme.accent)
         self.dia.bubble.set_colors(theme.panel, theme.accent)
         style = stylesheet(theme)
@@ -366,15 +371,16 @@ class MainWindow(QMainWindow):
         self.save_status.setText("今夜の日記が完了しました。また明日ね。")
 
     def _play_pulse(self, color: str) -> None:
-        """画面の色がドクン、ドクンと2回広がって戻り、今夜の日記の色の滴が1つ、滴だまりに落ちる。"""
+        """画面の真ん中から虹色のしずくがいちばん奥を落ち、滴だまりに着地した瞬間に気持ちの色で「ドクン」と1回。"""
         if self.pulse.running:
             return
-        card = self.card.geometry()
-        center = QPointF(self.card.mapTo(self, card.center() - card.topLeft()))
-        picture = self.dia.picture
-        drop_x = picture.mapTo(self, picture.rect().center()).x()
-        drop_from = self.card.mapTo(self, self.card.rect().topLeft()).y()
-        self.pulse.play(self.diary_page, color, pool_colors(load_all_diaries()), center, drop_x, drop_from)
+        self.pulse.play(self.diary_page, color, pool_colors(load_all_diaries()))
+
+    def _see_through(self, on: bool) -> None:
+        """しずくが後ろを落ちている間だけ、記入欄を少し透けさせる。"""
+        style = self._style + (see_through_stylesheet(self._theme) if on and self._theme else "")
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
 
     def closeEvent(self, event) -> None:
         if self.save_timer.isActive():
