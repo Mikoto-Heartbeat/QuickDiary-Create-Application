@@ -2,6 +2,8 @@
 
 ふだんは assets/dia/sprite.json のドット絵（48×48）を3倍に拡大して動かす
 （計算は services/dia_motion.py。iPhone 版と同じ絵・同じ動き）。
+ダイアは記入欄の上の縁から、顔と手だけ出して「のぞき込んで」いる（体は記入欄のうしろ）。
+腕を使う動きのときだけ体を持ち上げる。せりふは吹き出しに1文字ずつ出る（音なし）。
 - 今夜まだ書いていない（waiting）：のんびりしながら、ときどき手招きとあくび
 - 書いた（happy）：のんびりして、ときどきあくび
 - 「これで完了」を押した直後：ばんざいジャンプで喜んでから happy にもどる
@@ -18,9 +20,26 @@ sprite.json が読めないときだけ、以前の方式で assets/dia/ の画�
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, QSize, Qt, QTimer
-from PySide6.QtGui import QImage, QImageReader, QMovie, QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QEvent,
+    QPoint,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+)
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QImageReader,
+    QMovie,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from services import dia_motion
 from services.dia import DiaReaction
@@ -28,9 +47,11 @@ from services.dia import DiaReaction
 ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "dia"
 # ドット絵の拡大率（整数倍にすると、ドットがにじまずくっきり見える）
 PIXEL_SCALE = 3
-# 画像を収める枠（幅×高さ）。48×48 ドットを3倍にした大きさ。
-FRAME_WIDTH = 144
-FRAME_HEIGHT = 144
+# 画像を収める枠（幅×高さ）。のぞき込みの絵（48×37 ドット）を3倍にした大きさ。
+FRAME_WIDTH = 48 * PIXEL_SCALE
+FRAME_HEIGHT = dia_motion.PEEK_HEIGHT * PIXEL_SCALE
+# 記入欄の上の縁が、ダイアの絵の上から何 px 目に来るか
+EDGE_PX = dia_motion.PEEK_EDGE * PIXEL_SCALE
 # アニメの見た目を確かめる間隔（ミリ秒）。落ちる・登る間はなめらかにするため短くする
 TICK_MS = 40
 ACT_TICK_MS = 16
@@ -102,25 +123,98 @@ class DiaStage(QWidget):
         painter.end()
 
 
-class DiaPanel(QFrame):
+class SpeechBubble(QLabel):
+    """ダイアの吹き出し。せりふをゲームのように1文字ずつ出す（音なし）。クリックで全部出る。"""
+
+    TAIL = 12  # しっぽの長さ（px）
+
     def __init__(self) -> None:
         super().__init__()
+        self.setObjectName("diaMessage")
+        self.setWordWrap(True)
+        self.setContentsMargins(self.TAIL + 12, 8, 12, 8)
+        self.setMinimumHeight(52)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("クリックで全部表示")
+        self.full_text = ""
+        self.shown = 0
+        self.delays: list[int] = []
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._next)
+        self.fill = QColor("#f8f9fb")
+        self.line = QColor("#9aaabb")
+
+    def set_colors(self, fill: str, line: str) -> None:
+        self.fill, self.line = QColor(fill), QColor(line)
+        self.update()
+
+    def say(self, message: str) -> None:
+        if message == self.full_text:
+            return
+        self.full_text = message
+        self.delays = dia_motion.typing_delays(message)
+        self.shown = 0
+        self.setText("")
+        self.setAccessibleName(f"ダイア：「{message}」")
+        self.timer.start(120)
+
+    def finish(self) -> None:
+        self.timer.stop()
+        self.shown = len(self.full_text)
+        self.setText(self.full_text)
+
+    def _next(self) -> None:
+        self.shown += 1
+        self.setText(self.full_text[:self.shown])
+        if self.shown < len(self.full_text):
+            self.timer.start(self.delays[self.shown - 1])
+
+    def mousePressEvent(self, event) -> None:
+        self.finish()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = QRectF(self.TAIL + 1, 1, self.width() - self.TAIL - 2, self.height() - 2)
+        path = QPainterPath()
+        path.addRoundedRect(body, 14, 14)
+        tail = QPainterPath()  # しっぽはダイアのほう（左下）へ
+        bottom = self.height() - 12 - 7
+        tail.moveTo(body.left() + 2, bottom - 7)
+        tail.lineTo(1, bottom)
+        tail.lineTo(body.left() + 2, bottom + 7)
+        tail.closeSubpath()
+        path = path.united(tail)
+        painter.setPen(QPen(self.line, 2))
+        painter.setBrush(self.fill)
+        painter.drawPath(path)
+        painter.end()
+        super().paintEvent(event)
+
+
+class DiaPanel(QWidget):
+    """ダイアの段：左にのぞき込むダイア（絵は記入欄の縁にかかるよう、ページの上に置く）、右に吹き出し。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
         self.setObjectName("diaPanel")
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QHBoxLayout(self)
-        self.picture = QLabel()
+        # 吹き出しは記入欄の縁より少し上に。ダイアの絵の分だけ左をあける
+        layout.setContentsMargins(FRAME_WIDTH + 18, 4, 0, 20)
+        self.setMinimumHeight(EDGE_PX)
+        # ダイアの絵は、この段からはみ出して記入欄の縁に重なるので、ページ（親）の上に置く
+        self.picture = QLabel(parent)
         self.picture.setFixedSize(FRAME_WIDTH, FRAME_HEIGHT)
-        self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.picture.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
         self.picture.setAccessibleName("ダイアちゃん")
         font = self.picture.font()
         font.setPointSize(font.pointSize() + 6)
         self.picture.setFont(font)
-        self.bubble = QLabel()
-        self.bubble.setObjectName("diaMessage")
-        self.bubble.setWordWrap(True)
-        layout.addWidget(self.picture)
-        layout.addWidget(self.bubble, 1)
+        self.bubble = SpeechBubble()
+        layout.addWidget(self.bubble, 1, Qt.AlignmentFlag.AlignBottom)
         self.state = ""
         self.image_path: Path | None = None
         self.movie: QMovie | None = None
@@ -149,6 +243,11 @@ class DiaPanel(QFrame):
 
     # ---------------------------------------------------------------- ドット絵アニメ
 
+    def place_picture(self, card_left: int, card_top: int) -> None:
+        """記入欄の左上（ページの座標）に合わせて、ダイアを縁からのぞかせる。"""
+        self.picture.move(card_left + 8, card_top - EDGE_PX)
+        self.picture.raise_()
+
     def set_growth(self, personality, accent: str | None) -> None:
         """育った性格と色を受け取る。変わったら、今の動きを新しい性格で作り直す。"""
         if personality == self.personality and accent == self.accent:
@@ -174,7 +273,8 @@ class DiaPanel(QFrame):
         return dia_motion._p(self.personality)
 
     def _play(self, timeline: list[dict], loop: bool) -> None:
-        self.timeline = timeline
+        # ふだんは記入欄の上からのぞき込む。ドラッグ・落下・はしごの間（act あり）は全身
+        self.timeline = dia_motion.peek_timeline(timeline) if self.act is None else timeline
         self.loop = loop
         self.after_timeline = None
         self.clock.start()
@@ -207,18 +307,20 @@ class DiaPanel(QFrame):
         key = repr(sorted(state.items()))
         if key == self._shown_key:
             return
-        self.picture.setPixmap(self._pixmap(state))
+        self.picture.setPixmap(self._pixmap(state, peek=True))
         self._shown_key = key
 
-    def _pixmap(self, state: dict) -> QPixmap:
-        key = repr(sorted(state.items()))
+    def _pixmap(self, state: dict, peek: bool = False) -> QPixmap:
+        key = repr(sorted(state.items())) + ("peek" if peek else "")
         pixmap = self._pixmaps.get(key)
         if pixmap is None:
             size = self.sprite["size"]
-            data = dia_motion.paint(self.sprite, dia_motion.compose_grid(self.sprite, state), self.accent)
-            image = QImage(data, size, size, size * 4, QImage.Format.Format_RGBA8888).copy()
+            grid = dia_motion.peek_grid(self.sprite, state) if peek else dia_motion.compose_grid(self.sprite, state)
+            data = dia_motion.paint(self.sprite, grid, self.accent)
+            height = len(grid)
+            image = QImage(data, size, height, size * 4, QImage.Format.Format_RGBA8888).copy()
             pixmap = QPixmap.fromImage(image).scaled(
-                size * PIXEL_SCALE, size * PIXEL_SCALE,
+                size * PIXEL_SCALE, height * PIXEL_SCALE,
                 Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation,
             )
             self._pixmaps[key] = pixmap
@@ -257,7 +359,8 @@ class DiaPanel(QFrame):
         return self.picture.mapTo(self.window(), event.position().toPoint())
 
     def _home(self) -> QPoint:
-        return self.picture.mapTo(self.window(), QPoint(0, 0))
+        """全身の絵の左上（ウィンドウの座標）。のぞき込んでいる体の位置＝記入欄のうしろ。"""
+        return self.picture.mapTo(self.window(), QPoint(0, dia_motion.peek_home_offset() * PIXEL_SCALE))
 
     def _play_once(self, timeline: list[dict]) -> None:
         """1回だけの反応。終わったら今の様子（waiting / happy）のくり返しにもどる。"""
@@ -313,7 +416,7 @@ class DiaPanel(QFrame):
     # ---------------------------------------------------------------- 表示
 
     def show_reaction(self, reaction: DiaReaction) -> None:
-        self.bubble.setText(f"ダイア：「{reaction.message}」")
+        self.bubble.say(reaction.message)
         if self.sprite is not None:
             changed = reaction.state != self.state
             self.state = reaction.state

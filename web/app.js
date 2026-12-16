@@ -3,13 +3,18 @@
 // 日記はこの端末のブラウザの中（localStorage）だけに保存する。
 
 import { BY_KEY, analyzeEntry } from "./logic/emotions.js";
-import { buildMap, describePersonality, makePersonality, makeTheme } from "./logic/growth.js";
+import {
+  buildMap, describePersonality, dropColor, makePersonality, makeTheme, poolColors,
+} from "./logic/growth.js";
 import { pyFixed } from "./logic/pynum.js";
 import { completionReaction, reactionFor } from "./logic/dia.js";
 import {
   DiaAnimator, backTimeline, dangleTimeline, dizzyTimeline, dropFrame, joyTimeline, ladderRows,
-  pokeTimeline, routine, tapKind,
+  peekHomeOffset, pokeTimeline, routine, tapKind, typingDelays,
 } from "./logic/dia-sprite.js";
+import {
+  BEAT_ALPHA, DROP_RADIUS, POOL_ALPHA, beatRadius, completionFrame, poolRatio, poolStops, poolWave, ripple,
+} from "./logic/pulse.js";
 import { createStore } from "./logic/store.js";
 
 const AUTOSAVE_MS = 1000;
@@ -38,6 +43,9 @@ let reduceMotion = false;    // iPhone の「視差効果を減らす」（動�
 let step = 0;                // いま表示している質問（0〜2）
 let tapTimes = [];           // ダイアをたたいた時刻（連打の判定用）
 let diaAct = null;           // ドラッグ・落下・はしごの最中の情報
+let speech = { text: "", timer: null }; // ダイアのせりふの文字送り
+let pool = { colors: [], level: 0, splash: null, rippleX: 0 }; // 日記の滴だまり
+let pulsing = false;         // 「これで完了」の演出中
 
 function todayJst() {
   // Mac 版と同じく、日本時間の日付で日記を分ける
@@ -126,7 +134,7 @@ function celebrateDia() {
 }
 
 function showReaction(reaction) {
-  $("diaMessage").textContent = `ダイア：「${reaction.message}」`;
+  say(reaction.message);
   const picture = $("diaPicture");
   if (dia) {
     if (reaction.state !== diaMode) {
@@ -148,6 +156,38 @@ function showReaction(reaction) {
   img.alt = "";
   img.onerror = () => { picture.textContent = reaction.face; };
   picture.append(img);
+}
+
+// せりふを、ゲームのように1文字ずつ出す（音なし）。同じせりふなら出し直さない。
+// 「視差効果を減らす」の人には、すぐ全部を出す。吹き出しをタップしても、すぐ全部出る
+function say(message) {
+  if (message === speech.text) return;
+  clearTimeout(speech.timer);
+  speech = { text: message, timer: null };
+  $("diaMessageFull").textContent = `ダイア：「${message}」`;
+  const shown = $("diaMessage");
+  if (reduceMotion) {
+    shown.textContent = message;
+    return;
+  }
+  const chars = [...message];
+  const delays = typingDelays(message);
+  let count = 0;
+  const next = () => {
+    count += 1;
+    shown.textContent = chars.slice(0, count).join("");
+    if (count < chars.length) speech.timer = setTimeout(next, delays[count - 1]);
+    else speech.timer = null;
+  };
+  shown.textContent = "";
+  speech.timer = setTimeout(next, 120);
+}
+
+function finishSpeech() {
+  if (speech.timer === null) return;
+  clearTimeout(speech.timer);
+  speech.timer = null;
+  $("diaMessage").textContent = speech.text;
 }
 
 function refreshDia() {
@@ -197,14 +237,21 @@ function moveDiaCanvas(x, y) {
   dia.canvas.style.transform = `translate(${x}px, ${y}px)`;
 }
 
-function startDrag(event) {
+// のぞき込んでいるダイアの、全身の絵の上端（体は記入欄のうしろにかくれている）
+function diaHome() {
   const rect = $("diaPicture").getBoundingClientRect();
+  return { left: rect.left, top: rect.top + peekHomeOffset() * 3 };
+}
+
+function startDrag(event) {
+  const home = diaHome();
   diaAct = {
-    phase: "drag", grabX: event.clientX - rect.left, grabY: event.clientY - rect.top,
-    homeX: rect.left, x: rect.left, y: rect.top,
+    phase: "drag", grabX: event.clientX - home.left, grabY: event.clientY - home.top,
+    homeX: home.left, x: home.left, y: home.top,
   };
+  dia.setPeek(false); // 記入欄のうしろから引っぱり出して、全身を見せる
   $("diaStage").append(dia.canvas); // 画面全体の舞台に移して、どこへでも動けるようにする
-  moveDiaCanvas(rect.left, rect.top);
+  moveDiaCanvas(home.left, home.top);
   dia.override = null;
   diaCelebrating = true;
   dia.play(dangleTimeline(diaTraits), { loop: true });
@@ -225,7 +272,7 @@ function dropDia() {
   const start = diaAct.y;
   diaAct.phase = "drop";
   const frame = (now) => {
-    const home = $("diaPicture").getBoundingClientRect();
+    const home = diaHome();
     diaAct.homeX = home.left;
     const f = dropFrame(diaTraits, now - began, start, window.innerHeight, home.top);
     dia.override = f.state;
@@ -238,6 +285,7 @@ function dropDia() {
     }
     ladder.remove();
     dia.canvas.style.transform = "";
+    dia.setPeek(true); // 元の場所にもどったら、また記入欄の上からのぞき込む
     $("diaPicture").append(dia.canvas);
     dia.override = null;
     diaAct = null;
@@ -396,6 +444,7 @@ function checkDateRollover() {
   celebration = null;
   fillDiary(store.loadDiary(today));
   showStep(0, { focus: false });
+  refreshPool();
   refreshGrowth();
   refreshHistory();
 }
@@ -415,8 +464,143 @@ function complete(event) {
   celebration = completionReaction(personality, todayJst(), analyzeEntry(values));
   showReaction(celebration);
   celebrateDia();
+  if (!pulsing) playCompletionPulse(dropColor(values));
   setStatus("今夜の日記が完了しました。また明日ね。");
   $("diaPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------------------------------------------------------------- ドクン、ドクン と 日記の滴だまり
+
+// 全画面のキャンバスを、画面の大きさ（くっきり見えるよう端末の画素数）に合わせる
+function fitCanvas(canvas) {
+  const scale = window.devicePixelRatio || 1;
+  const w = Math.round(window.innerWidth * scale);
+  const h = Math.round(window.innerHeight * scale);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  return ctx;
+}
+
+// 滴だまりを、保存されている日記の数に合わせる（起動したとき・日付が変わったとき）。
+// 書いている途中の自動保存では増やさず、「これで完了」のときに1滴ずつ落として増やす
+function refreshPool() {
+  pool.colors = poolColors(store.loadAll());
+  pool.level = poolRatio(pool.colors.length);
+  drawPool();
+}
+
+function poolSurface() {
+  return window.innerHeight * (1 - pool.level);
+}
+
+// 画面の下の滴だまり。日記の数だけ高くなり、1日ずつの色が下から重なっている
+function drawPool() {
+  const ctx = fitCanvas($("poolCanvas"));
+  if (!pool.colors.length || pool.level <= 0) return;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const top = poolSurface();
+  ctx.globalAlpha = POOL_ALPHA;
+  const gradient = ctx.createLinearGradient(0, top, 0, h);
+  for (const [offset, color] of poolStops(pool.colors)) gradient.addColorStop(offset, color);
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  for (let x = 0; x <= w; x += 4) ctx.lineTo(x, top + poolWave(x / w, pool.splash));
+  ctx.lineTo(w, top + poolWave(1, pool.splash));
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+  if (pool.splash !== null) {
+    // 滴が落ちたところに広がる輪
+    const [radius, alpha] = ripple(pool.splash);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = pool.colors[pool.colors.length - 1];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(pool.rippleX, top, radius, radius / 4, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// 落ちていく滴（しずく形）。x, y は丸い部分の中心
+function drawDrop(ctx, x, y, color) {
+  const r = DROP_RADIUS;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r * 2.3);
+  ctx.bezierCurveTo(x + r * 0.4, y - r * 1.4, x + r, y - r * 0.6, x + r, y);
+  ctx.arc(x, y, r, 0, Math.PI);
+  ctx.bezierCurveTo(x - r, y - r * 0.6, x - r * 0.4, y - r * 1.4, x, y - r * 2.3);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(43, 35, 70, 0.55)"; // ダイアの線と同じ色で、ふちどり
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+  ctx.beginPath();
+  ctx.arc(x - r * 0.35, y - r * 0.2, r * 0.25, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// 「これで完了」：画面の色がドクン、ドクンと2回広がって戻り、今夜の日記の色の滴が1つ、滴だまりに落ちる
+function playCompletionPulse(color) {
+  const levelBefore = pool.level;
+  pool.colors = poolColors(store.loadAll());
+  const levelAfter = poolRatio(pool.colors.length);
+  if (reduceMotion) {
+    pool.level = levelAfter;
+    drawPool();
+    return;
+  }
+  const canvas = $("pulseCanvas");
+  canvas.hidden = false;
+  pulsing = true;
+  const began = performance.now();
+  const frame = (now) => {
+    // 画面がスクロールしても、ダイアの手もとから落ちるように毎回はかり直す
+    const card = $("diaryForm").getBoundingClientRect();
+    const picture = $("diaPicture").getBoundingClientRect();
+    const centerX = card.left + card.width / 2;
+    const centerY = card.top + card.height / 2;
+    const dropX = picture.left + picture.width / 2;
+    pool.rippleX = dropX;
+    const ctx = fitCanvas(canvas);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    pool.level = levelBefore;
+    const dropTo = poolSurface();
+    const f = completionFrame(now - began, card.top, dropTo);
+    if (f.beat > 0) {
+      const radius = beatRadius(f.beat) * Math.hypot(w, h);
+      const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, `${color}00`);
+      ctx.globalAlpha = BEAT_ALPHA * f.beat;
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 1;
+    }
+    if (f.drop !== null) drawDrop(ctx, dropX, f.drop, color);
+    pool.splash = f.splash;
+    pool.level = levelBefore + (levelAfter - levelBefore) * f.fill;
+    drawPool();
+    if (!f.done) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    pulsing = false;
+    pool.splash = null;
+    pool.level = levelAfter;
+    drawPool();
+    canvas.hidden = true;
+  };
+  requestAnimationFrame(frame);
 }
 
 // ---------------------------------------------------------------- 過去の日記
@@ -492,7 +676,7 @@ async function loadDiaSprite() {
   canvas.className = "dia-canvas";
   $("diaPicture").textContent = "";
   $("diaPicture").append(canvas);
-  dia = new DiaAnimator(canvas, diaSprite, { still: reduceMotion });
+  dia = new DiaAnimator(canvas, diaSprite, { still: reduceMotion, peek: true });
   dia.start();
   setupDiaTouch();
 }
@@ -515,6 +699,8 @@ async function start() {
   for (const editor of Object.values(answers)) editor.addEventListener("input", scheduleSave);
   $("diaryForm").addEventListener("submit", complete);
   $("saveRetry").addEventListener("click", save);
+  $("diaBubble").addEventListener("click", finishSpeech);
+  window.addEventListener("resize", () => { if (!pulsing) drawPool(); });
   for (const tab of document.querySelectorAll(".tabs button")) {
     tab.addEventListener("click", () => { flushSave(); showPage(tab.dataset.page); });
   }
@@ -527,6 +713,7 @@ async function start() {
   setInterval(checkDateRollover, 30_000);
 
   await loadDiaSprite();
+  refreshPool();
   refreshGrowth();
   refreshHistory();
   if (!dia) await loadDiaImages();

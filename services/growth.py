@@ -112,6 +112,22 @@ def _darken_until_readable(hue: float, saturation: float, lightness: float, text
     return _from_hls(hue, 0.05, saturation)
 
 
+def drop_color(entry: dict[str, str]) -> str:
+    """その日の日記1つ分の「滴の色」。その日に出てきた気持ちの色を混ぜる（気持ちがなければ空色）。"""
+    scores = analyze_entry(entry)
+    total = sum(scores.values())
+    if not total:
+        return _from_hls(DEFAULT_HUE, 0.66, 0.30)
+    shares = {key: value / total for key, value in scores.items()}
+    hue, unity = _mixed_hue(EmotionMap(shares=shares, growth=1.0, days=1))
+    return _from_hls(hue, 0.62, 0.35 + 0.4 * unity)
+
+
+def pool_colors(entries: dict[str, dict[str, str]]) -> list[str]:
+    """日記の滴の色を、古い日付から順に並べる（画面の下の滴だまりに使う）。"""
+    return [drop_color(entries[day]) for day in sorted(entries)]
+
+
 @dataclass(frozen=True)
 class Theme:
     primary: str        # ボタンなどのメインの色
@@ -192,10 +208,11 @@ QPushButton {{
     border: none; border-radius: {theme.radius}px; padding: {theme.padding}px {theme.padding * 2}px;
 }}
 QPushButton:hover {{ background: {theme.hover}; }}
-QFrame#diaPanel {{
-    background: {theme.panel}; border: {theme.border}px solid {theme.accent};
-    border-radius: {theme.radius + 4}px;
+QFrame#diaryCard {{
+    background: {theme.panel}; border: {theme.border + 1}px solid {theme.accent};
+    border-radius: {theme.radius + 8}px;
 }}
+QLabel#diaMessage {{ font-size: 14px; }}
 QTabBar::tab {{
     background: {theme.panel}; color: {theme.text}; padding: 6px 14px;
     border: 1px solid {theme.accent}; border-top-left-radius: {theme.radius}px;

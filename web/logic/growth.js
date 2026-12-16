@@ -130,6 +130,22 @@ function darkenUntilReadable(hue, saturation, lightness, text) {
   return fromHls(hue, 0.05, saturation);
 }
 
+// その日の日記1つ分の「滴の色」。その日に出てきた気持ちの色を混ぜる（気持ちがなければ空色）
+export function dropColor(entry) {
+  const scores = analyzeEntry(entry);
+  let total = 0;
+  for (const value of Object.values(scores)) total += value;
+  if (!total) return fromHls(DEFAULT_HUE, 0.66, 0.30);
+  const shares = Object.fromEntries(Object.entries(scores).map(([key, value]) => [key, value / total]));
+  const [hue, unity] = mixedHue(new EmotionMap(shares, 1, 1));
+  return fromHls(hue, 0.62, 0.35 + 0.4 * unity);
+}
+
+// 日記の滴の色を、古い日付から順に並べる（画面の下の滴だまりに使う）
+export function poolColors(entries) {
+  return Object.keys(entries).sort().map((day) => dropColor(entries[day]));
+}
+
 export function makeTheme(emotionMap) {
   const growth = emotionMap.growth;
   const [mixed, unity] = mixedHue(emotionMap);

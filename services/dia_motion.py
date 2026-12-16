@@ -430,3 +430,95 @@ def ladder_rows(height: int) -> list[str]:
     if rows:
         rows[0] = rows[0][:11] + "KKKK" + rows[0][15:33] + "KKKK" + rows[0][37:]
     return rows
+
+
+# ---------------------------------------------------------------- のぞき込み（記入欄の上の縁から）
+# ふだんのダイアは、記入欄の上の縁から顔と手だけを出して「のぞき込んで」いる。
+# 体は記入欄のうしろにかくれていて、腕を使う動き（手招き・あくび・ばんざい など）のときだけ
+# 体をぐっと持ち上げて、腕まで見せる。
+# 絵は幅48・高さ PEEK_HEIGHT ドット。上から PEEK_EDGE ドット目が記入欄の上の縁の高さ。
+
+PEEK_EDGE = 34      # 記入欄の上の縁（この行から下は記入欄のうしろ＝見えない）
+PEEK_HEIGHT = 37    # 縁にかけた手の指先が、記入欄の枠に少しかかる分だけ下まで描く
+PEEK_SINK = 9       # ふだんの沈み具合（全身の絵の25行目＝あごの下が、ちょうど縁に来る）
+PEEK_RISE = 8       # 腕を使う動きのときに、体を持ち上げる量（ドット）
+PEEK_STEP_MS = 80   # 体を持ち上げる・沈めるときの、途中の1コマの長さ
+# 縁にかけた手（左右とも同じ形）。s=肌のかげ
+PEEK_HAND = (".KKKK.", "KSSSSK", "KsSsSK", "KSSSSK", ".KKKK.")
+PEEK_HAND_X = {"armL": 9, "armR": 33}  # 左手・右手の左端
+PEEK_HAND_TOP = PEEK_EDGE - 2
+
+
+def peek_rise(state: dict) -> int:
+    """この見た目のとき、体をどれだけ持ち上げるか。腕を使っていれば PEEK_RISE。"""
+    if "rise" in state:
+        return state["rise"]
+    arms_used = any(state.get(arm, "down") != "down" for arm in ("armL", "armR"))
+    return PEEK_RISE if arms_used else 0
+
+
+def peek_timeline(timeline: list[dict]) -> list[dict]:
+    """台本を「のぞき込み」用にする。体を持ち上げる・沈めるところに、途中の1コマをはさむ。"""
+    out: list[dict] = []
+    previous = 0
+    for step in timeline:
+        rise = peek_rise(step["state"])
+        if rise != previous:
+            out.append({"ms": PEEK_STEP_MS, "state": {**step["state"], "rise": (rise + previous) // 2}})
+        out.append({"ms": step["ms"], "state": {**step["state"], "rise": rise}})
+        previous = rise
+    return out
+
+
+def peek_grid(sprite: dict, state: dict) -> list[list[str]]:
+    """のぞき込んでいるダイアの文字の地図（幅48・高さ PEEK_HEIGHT）。"""
+    full = compose_grid(sprite, state)
+    size = sprite["size"]
+    offset = PEEK_SINK - peek_rise(state)
+    grid = []
+    for y in range(PEEK_HEIGHT):
+        source = y - offset
+        if y < PEEK_EDGE and 0 <= source < size:
+            grid.append(full[source][:])
+        else:
+            grid.append(["."] * size)
+    # 腕を使っていない側の手は、記入欄の縁にちょこんとかける
+    for arm, left in PEEK_HAND_X.items():
+        if state.get(arm, "down") != "down":
+            continue
+        for ry, row in enumerate(PEEK_HAND):
+            for rx, c in enumerate(row):
+                if c != ".":
+                    grid[PEEK_HAND_TOP + ry][left + rx] = c
+    return grid
+
+
+def peek_home_offset(state: dict | None = None) -> int:
+    """のぞき込みの絵の上端から、全身の絵の上端までの差（ドット）。はしごで登って帰る位置に使う。"""
+    return PEEK_SINK - (peek_rise(state) if state else 0)
+
+
+# ---------------------------------------------------------------- せりふの文字送り
+# ゲームのように、せりふを1文字ずつ出す（音は出さない）。
+
+TYPE_MS = 45          # ふつうの文字の間隔
+TYPE_COMMA_MS = 180   # 「、」のあと
+TYPE_STOP_MS = 320    # 「。」「！」「？」のあと
+COMMA_CHARS = "、，,"
+STOP_CHARS = "。！？!?…♪"
+
+
+def typing_delays(text: str) -> list[int]:
+    """i 文字目を出してから i+1 文字目を出すまでの待ち時間（ミリ秒）。最後は 0。"""
+    chars = list(text)
+    delays = []
+    for i, c in enumerate(chars):
+        if i == len(chars) - 1:
+            delays.append(0)
+        elif c in STOP_CHARS and chars[i + 1] not in STOP_CHARS + "」』）)":
+            delays.append(TYPE_STOP_MS)
+        elif c in COMMA_CHARS:
+            delays.append(TYPE_COMMA_MS)
+        else:
+            delays.append(TYPE_MS)
+    return delays
