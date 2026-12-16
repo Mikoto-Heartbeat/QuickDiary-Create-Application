@@ -273,3 +273,160 @@ def state_at(timeline: list[dict], elapsed: float) -> dict:
 
 def total_ms(timeline: list[dict]) -> int:
     return sum(step["ms"] for step in timeline)
+
+
+# ---------------------------------------------------------------- さわったときの反応
+
+# 連打：DIZZY_WINDOW_MS ミリ秒のあいだに DIZZY_TAPS 回たたくと、目を回す
+DIZZY_TAPS = 5
+DIZZY_WINDOW_MS = 1500
+
+
+def tap_kind(tap_times: list[float]) -> str:
+    """たたいた時刻（ミリ秒）の一覧から、"poke"（つつかれた）か "dizzy"（目を回す）を決める。"""
+    if not tap_times:
+        return "poke"
+    last = tap_times[-1]
+    recent = [t for t in tap_times if last - t < DIZZY_WINDOW_MS]
+    return "dizzy" if len(recent) >= DIZZY_TAPS else "poke"
+
+
+def poke_timeline(personality) -> list[dict]:
+    """1回つつかれた：「わっ」とびっくりして、ぴょこっと跳ねる。"""
+    p = _p(personality)
+    ms = _timer(p)
+    steps = [
+        _step(ms(90), eyes="wide", mouth="o", fx=[["pop"]]),
+        _step(ms(130), eyes="wide", mouth="o", y=-2, ahoge="1", fx=[["pop"]]),
+        _step(ms(120), eyes="open", mouth="o", y=-1, ahoge="2"),
+    ]
+    if p["energy"] > 0.3:  # 元気な子は、もう1回ぴょん
+        steps.append(_step(ms(140), eyes="happy", mouth="open", y=-2, ahoge="1", fx=[["sparkle"]]))
+    if p["warmth"] > 0.3:
+        steps.append(_step(ms(600), eyes="happy", mouth="smile", fx=[["heart"]]))
+    elif p["support"] > 0.3:  # 「どうしたの？」と首をかしげる
+        steps.append(_step(ms(600), eyes="open", mouth="smile", headX=1))
+    steps.append(_step(ms(400), eyes="happy", mouth="smile"))
+    return steps
+
+
+def dizzy_timeline(personality) -> list[dict]:
+    """連打された：目がぐるぐる、頭の上を星が回る。ふらふらしてから、性格ごとに立ち直る。"""
+    p = _p(personality)
+    ms = _timer(p)
+    spins = 3 + _js_round(2 * p["support"])  # 寄り添い型は、ちょっと長めにふらふら
+    steps = [_step(ms(140), eyes="dizzy", mouth="o", y=1, fx=[["pop"]])]
+    sway = (-1, 0, 1, 0)
+    for i in range(spins * 3):
+        steps.append(_step(ms(130), eyes="spiral", mouth="wavy", headX=sway[i % 4],
+                           ahoge=str(i % 3), fx=[[f"dizzy.{i % 3 + 1}"]]))
+    steps += [
+        _step(ms(260), eyes="closed", mouth="wavy", headY=1),
+        _step(ms(260), eyes="half", mouth="o", fx=[["sweat"]]),
+    ]
+    if p["energy"] > 0.3:  # ぷるぷるっと頭をふって、元気に復活
+        steps += [
+            _step(ms(100), eyes="closed", headX=-1, ahoge="2"),
+            _step(ms(100), eyes="closed", headX=1, ahoge="1"),
+            _step(ms(160), eyes="open", mouth="open", y=-2, fx=[["sparkle"]]),
+        ]
+    if p["warmth"] > 0.3:  # 「もう〜」と笑ってハート
+        steps.append(_step(ms(700), eyes="happy", mouth="smile", fx=[["heart"]]))
+    steps.append(_step(ms(500), eyes="open", mouth="smile"))
+    return steps
+
+
+def dangle_timeline(personality) -> list[dict]:
+    """つかまれてぶら下がっている間（くり返す）：手をばたばた。"""
+    p = _p(personality)
+    ms = _timer(p)
+    return [
+        _step(ms(160), eyes="wide", mouth="o", armL="up1", armR="up2", headX=-1, ahoge="1"),
+        _step(ms(160), eyes="wide", mouth="o", armL="up2", armR="up1", headX=1, ahoge="2"),
+    ]
+
+
+def climb_timeline(personality) -> list[dict]:
+    """はしごを登っている間（くり返す）：右手・左手を交互に上へ。"""
+    p = _p(personality)
+    ms = _timer(p)
+    face = {"eyes": "squeeze" if p["support"] <= 0.3 else "closed", "mouth": "o"}
+    return [
+        _step(ms(200), **face, armL="up2", armR="up1", fx=[["sweat"]]),
+        _step(ms(200), **face, armL="up1", armR="up2", y=-1, fx=[["sweat"]]),
+    ]
+
+
+def back_timeline(personality) -> list[dict]:
+    """登りきって元の場所にもどった：「ふぅ」とひと息、それから性格ごとのしめくくり。"""
+    p = _p(personality)
+    ms = _timer(p)
+    steps = [
+        _step(ms(350), eyes="closed", mouth="o", fx=[["sweat"], ["breath.1"]]),
+        _step(ms(300), eyes="closed", mouth="smile", fx=[["sweat"]]),
+    ]
+    if p["energy"] > 0.3:  # 「ただいま！」とばんざい
+        steps.append(_step(ms(300), eyes="happy", mouth="open", armL="up2", armR="up2", y=-2, fx=[["sparkle"]]))
+    if p["warmth"] > 0.3:
+        steps.append(_step(ms(700), eyes="happy", mouth="smile", fx=[["heart"]]))
+    if p["support"] > 0.3:  # 「だいじょうぶだよ」とうなずく
+        steps += [_step(ms(400), eyes="happy", mouth="smile", headY=1), _step(ms(300), eyes="open", mouth="smile")]
+    steps.append(_step(ms(500), eyes="happy", mouth="smile"))
+    return steps
+
+
+# ドラッグして放したあとの「落ちる → はしごで登ってくる」の位置（画面の点＝px）
+FALL_GRAVITY = 0.003       # px / ミリ秒²（だんだん速く落ちる）
+LADDER_WAIT_MS = 450       # 画面の外に消えてから、はしごが出てくるまで
+LADDER_RISE_MS = 350       # はしごが下からのびてくる時間
+CLIMB_MAX_MS = 2600        # 登るのにかける時間の上限
+
+
+def climb_speed(personality) -> float:
+    """登る速さ（px / ミリ秒）。元気な子ほど速い。"""
+    return 0.22 * tempo_of(_p(personality))
+
+
+def drop_frame(personality, t: float, start: float, floor: float, home: float) -> dict:
+    """放してから t ミリ秒後のダイアの位置と見た目。
+
+    start：放したときのダイアの上端、floor：ここより下に行くと画面から消える、home：元の上端。
+    返す phase は "fall"（落ちている）/"wait"（画面の外）/"climb"（登っている）/"done"（もどった）。
+    ladder ははしごの上端（出ていないときは None）。
+    """
+    p = _p(personality)
+    distance = max(floor - start, 0)
+    fall_ms = math.sqrt(2 * distance / FALL_GRAVITY)
+    fallen = {"eyes": "squeeze", "mouth": "open", "armL": "up2", "armR": "up2", "ahoge": "1", "fx": [["sweat"]]}
+    if t < fall_ms:
+        return {"phase": "fall", "y": _js_round(start + FALL_GRAVITY * t * t / 2),
+                "atHome": False, "ladder": None, "state": fallen}
+    t -= fall_ms
+    if t < LADDER_WAIT_MS + LADDER_RISE_MS:
+        rise = max(t - LADDER_WAIT_MS, 0) / LADDER_RISE_MS
+        return {"phase": "wait", "y": _js_round(floor), "atHome": True,
+                "ladder": _js_round(floor - (floor - home) * rise) if rise > 0 else None, "state": fallen}
+    t -= LADDER_WAIT_MS + LADDER_RISE_MS
+    speed = max(climb_speed(p), (floor - home) / CLIMB_MAX_MS)  # 長い画面でも長くなりすぎないように
+    climb_ms = (floor - home) / speed
+    if t < climb_ms:
+        return {"phase": "climb", "y": _js_round(floor - speed * t), "atHome": True,
+                "ladder": _js_round(home), "state": state_at(climb_timeline(p), t % total_ms(climb_timeline(p)))}
+    return {"phase": "done", "y": _js_round(home), "atHome": True, "ladder": None, "state": {"eyes": "open"}}
+
+
+def ladder_rows(height: int) -> list[str]:
+    """はしごのドット絵（幅48・高さ height ドット）。R=木の色、r=影、K=線。"""
+    rows = []
+    for y in range(height):
+        row = ["."] * 48
+        if y % 6 == 2:
+            row[12:36] = ["K"] + ["R"] * 22 + ["K"]
+        elif y % 6 == 3:
+            row[12:36] = ["K"] + ["r"] * 22 + ["K"]
+        for x, c in ((11, "K"), (12, "R"), (13, "r"), (14, "K"), (33, "K"), (34, "R"), (35, "r"), (36, "K")):
+            row[x] = c
+        rows.append("".join(row))
+    if rows:
+        rows[0] = rows[0][:11] + "KKKK" + rows[0][15:33] + "KKKK" + rows[0][37:]
+    return rows

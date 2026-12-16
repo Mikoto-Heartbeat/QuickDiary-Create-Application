@@ -66,7 +66,43 @@ h1 { font-size: 1.15rem; margin: 4px 0 12px; }
 
 form { display: flex; flex-direction: column; }
 
-label { margin: 14px 0 6px; font-weight: bold; }
+label { display: block; margin: 4px 0 8px; font-weight: bold; font-size: 1.05rem; }
+
+/* 3つの質問を1つずつ */
+.step-head { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+.step-count { font-size: 0.9rem; font-weight: bold; color: var(--primary); }
+.step-dots { display: flex; gap: 6px; }
+.step-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); opacity: 0.45; }
+.step-dots i.on { background: var(--primary); opacity: 1; }
+.steps { touch-action: pan-y; overflow: hidden; }
+.step { animation: step-in-next 0.22s ease-out; }
+.step.from-prev { animation-name: step-in-prev; }
+@keyframes step-in-next { from { transform: translateX(36px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes step-in-prev { from { transform: translateX(-36px); opacity: 0; } to { transform: none; opacity: 1; } }
+.step-hint { font-size: 0.8rem; opacity: 0.7; margin: 6px 0 0; }
+.step-nav { display: flex; gap: 10px; }
+.step-nav button { flex: 1; }
+button.secondary {
+  margin-top: 18px;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  padding: var(--padding) calc(var(--padding) * 2);
+  min-height: 44px;
+}
+button.secondary:disabled { opacity: 0.4; }
+
+/* ダイアにさわる（タップ・ドラッグ） */
+.dia-picture { touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.dia-stage { position: fixed; inset: 0; pointer-events: none; z-index: 20; overflow: hidden; }
+.dia-stage canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+.dia-stage .dia-canvas { cursor: grabbing; }
+
+@media (prefers-reduced-motion: reduce) {
+  .step, .step.from-prev { animation: none; }
+}
 
 textarea {
   width: 100%;

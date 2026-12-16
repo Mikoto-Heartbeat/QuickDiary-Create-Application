@@ -19,6 +19,8 @@ for k in AHOGE: parts['ahoge.' + k] = crop(ahoge(k))
 for side in 'LR':
     for k in ('down', *ARM_POSES): parts[f'arm{side}.{k}'] = crop(arm(side, k))
 for i in (1, 2, 3): parts[f'breath.{i}'] = crop(breath(i))
+for i in (1, 2, 3): parts[f'dizzy.{i}'] = crop(dizzy(i - 1))
+parts['sweat'] = crop(sweat()); parts['pop'] = crop(pop())
 for k, v in parts.items():
     if not k.startswith('ahoge.'): v['y'] += 2
 print(json.dumps({'size': N, 'palette': PALETTE, 'hair': 'Hhgbk', 'skin': 'SsP', 'parts': parts}, ensure_ascii=False, separators=(',', ':')))

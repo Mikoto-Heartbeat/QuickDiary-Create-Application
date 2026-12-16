@@ -28,7 +28,7 @@ button{{background:#5a49c8;color:#fff;border:0;border-radius:10px;padding:8px 14
 <label>おだやかさ <input type="range" id="warmth" min="0" max="1" step="0.05" value="0.5"></label>
 <label>寄り添い度 <input type="range" id="support" min="0" max="1" step="0.05" value="0"></label>
 <label>色 <input type="color" id="accent" value="#8c7cf4"></label>
-<button id="yawnNow">あくび</button> <button id="beckonNow">手招き</button> <button id="joyNow">喜ぶ</button></div></div>
+<button id="yawnNow">あくび</button> <button id="beckonNow">手招き</button> <button id="joyNow">喜ぶ</button> <button id="pokeNow">つつく</button> <button id="dizzyNow">目を回す</button> <button id="climbNow">はしご</button></div></div>
 <script type="module">
 const SPRITE = {sprite};
 {js}
@@ -58,6 +58,9 @@ accent.addEventListener("input", () => {{ custom.accent = accent.value; custom.s
 yawnNow.addEventListener("click", () => custom.play(yawnTimeline(read()), {{ then: () => cycle(custom, read()) }}));
 beckonNow.addEventListener("click", () => custom.play(beckonTimeline(read()), {{ then: () => cycle(custom, read()) }}));
 joyNow.addEventListener("click", () => custom.play(joyTimeline(read()), {{ then: () => cycle(custom, read()) }}));
+pokeNow.addEventListener("click", () => custom.play(pokeTimeline(read()), {{ then: () => cycle(custom, read()) }}));
+dizzyNow.addEventListener("click", () => custom.play(dizzyTimeline(read()), {{ then: () => cycle(custom, read()) }}));
+climbNow.addEventListener("click", () => custom.play([...climbTimeline(read()), ...climbTimeline(read()), ...climbTimeline(read()), ...backTimeline(read())], {{ then: () => cycle(custom, read()) }}));
 window.SPRITE = SPRITE; window.yawnTimeline = yawnTimeline; window.beckonTimeline = beckonTimeline; window.joyTimeline = joyTimeline; window.idleTimeline = idleTimeline; window.composeGrid = composeGrid; window.paint = paint;
 window.presets = presets;
 </script></body></html>'''

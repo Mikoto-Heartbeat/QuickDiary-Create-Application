@@ -7,6 +7,9 @@ from draw import PALETTE
 from draw import G as _G
 
 PALETTE['k'] = '#8781cf'
+PALETTE['Y'] = '#ffd75e'  # 目を回したときの星
+PALETTE['R'] = '#b07a4a'  # はしご
+PALETTE['r'] = '#7c5230'  # はしごの影
 N = 48
 def G(): return _G(N, N)
 
@@ -91,6 +94,9 @@ EYES = {
  'closed':  ['....', '....', 'K..K', '.KK.'],
  'squeeze': ['K...', '.KK.', '...K', '.KK.'],
  'happy':   ['....', '.KK.', 'K..K', '....'],
+ 'wide':    ['.KK.', 'KWeK', 'KeeK', '.KK.'],   # びっくり（まんまる）
+ 'dizzy':   ['K..K', '.KK.', '.KK.', 'K..K'],   # 目を回す（ばってん）
+ 'spiral':  ['.KK.', 'K..K', 'K.KK', '.K..'],   # 目を回す（ぐるぐる）
 }
 def eyes(kind):
     g = G(); rows = EYES[kind]
@@ -99,7 +105,8 @@ def eyes(kind):
     return g
 
 MOUTHS = {'smile': ['K.K', '.K.'], 'o': ['.K.', 'KMK', '.K.'], 'yawn1': ['KKK', 'KMK', 'KKK'],
-          'yawn': ['.KK.', 'KMMK', 'KMmK', 'KmmK', '.KK.'], 'open': ['KKK', 'KmK', '.K.']}
+          'yawn': ['.KK.', 'KMMK', 'KMmK', 'KmmK', '.KK.'], 'open': ['KKK', 'KmK', '.K.'],
+          'wavy': ['.K.K.', 'K.K.K']}  # 目を回したときの、ふにゃっとした口
 def mouth(kind):
     g = G(); rows = MOUTHS[kind]; g.pix(24 - len(rows[0]) // 2, 20, rows); return g
 
@@ -151,3 +158,18 @@ def heart():
     g = G(); g.pix(36, 10, ['PP.PP', 'PWPPP', '.PPP.', '..P..']); return g
 def sparkle():
     g = G(); g.pix(2, 25, ['.A.', 'AWA', '.A.']); g.pix(43, 23, ['.A.', 'AWA', '.A.']); g.pix(38, 2, ['A']); return g
+
+# 目を回したとき、頭のまわりを回る星（3コマで1周）
+def dizzy(frame):
+    import math
+    g = G()
+    for i in range(3):
+        a = (i + frame / 3) * 2 * math.pi / 3
+        x, y = round(24 + 17 * math.cos(a)) - 2, round(3.5 + 2 * math.sin(a)) - 2
+        g.pix(x, y, ['..Y..', '.YYY.', 'YYWYY', '.YYY.', '..Y..'])
+    return g
+def sweat():
+    g = G(); g.pix(12, 9, ['.T', 'TT', 'TW', '.T']); return g
+def pop():
+    """つつかれたときの「！」"""
+    g = G(); g.pix(38, 3, ['MM', 'MM', 'MM', '..', 'MM']); return g
