@@ -6,6 +6,7 @@ import { BY_KEY, analyzeEntry } from "./logic/emotions.js";
 import { buildMap, describePersonality, makePersonality, makeTheme } from "./logic/growth.js";
 import { pyFixed } from "./logic/pynum.js";
 import { completionReaction, reactionFor } from "./logic/dia.js";
+import { DiaAnimator, joyTimeline, routine } from "./logic/dia-sprite.js";
 import { createStore } from "./logic/store.js";
 
 const AUTOSAVE_MS = 1000;
@@ -23,6 +24,12 @@ let personality = null;
 let celebration = null; // 「これで完了」直後のダイアの反応。次に入力するまで出し続ける
 let saveTimer = null;
 let diaImages = [];
+// ドット絵のダイア（dia/sprite.json が読めたときだけ使う。読めなければ以前の画像表示）
+let diaSprite = null;
+let dia = null;
+let diaMode = "";            // "waiting"（まだ書いていない）/ "happy"（書いた）
+let diaCelebrating = false;  // 「これで完了」の喜びを再生中
+let diaTraits = { energy: 0, warmth: 0, support: 0, seed: 0 };
 let selectedHistoryDate = null;
 
 function todayJst() {
@@ -67,7 +74,9 @@ function applyTheme(theme) {
 function refreshGrowth() {
   const emotionMap = buildMap(store.loadAll(), todayJst());
   personality = makePersonality(emotionMap);
-  applyTheme(makeTheme(emotionMap));
+  const theme = makeTheme(emotionMap);
+  applyTheme(theme);
+  setDiaGrowth(personality, theme.accent);
   const ranked = emotionMap.ranked().slice(0, 3);
   $("growthSummary").textContent = ranked.length
     ? `よく出てくる気持ち：${ranked.map(([key, share]) => `${BY_KEY[key].label} ${percent(share)}`).join("、")}` +
@@ -87,9 +96,38 @@ function findImage(state) {
   return null;
 }
 
+function playDiaRoutine() {
+  dia.play(routine(diaMode, diaTraits), { loop: true });
+}
+
+// 育った性格と色をダイアに伝える。変わったら、今の動きを新しい性格で作り直す
+function setDiaGrowth(p, accent) {
+  if (!dia) return;
+  dia.setAccent(accent);
+  const next = { energy: p.energy, warmth: p.warmth, support: p.support, seed: p.seed };
+  if (JSON.stringify(next) === JSON.stringify(diaTraits)) return;
+  diaTraits = next;
+  if (diaMode && !diaCelebrating) playDiaRoutine();
+}
+
+// 「これで完了」の喜び。ばんざいジャンプのあと、書いたあとの様子にもどる
+function celebrateDia() {
+  if (!dia) return;
+  diaMode = "happy";
+  diaCelebrating = true;
+  dia.play(joyTimeline(diaTraits), { then: () => { diaCelebrating = false; playDiaRoutine(); } });
+}
+
 function showReaction(reaction) {
   $("diaMessage").textContent = `ダイア：「${reaction.message}」`;
   const picture = $("diaPicture");
+  if (dia) {
+    if (reaction.state !== diaMode && !diaCelebrating) {
+      diaMode = reaction.state;
+      playDiaRoutine();
+    }
+    return;
+  }
   const src = findImage(reaction.state);
   const current = picture.querySelector("img");
   if (src && current && current.getAttribute("src") === src) return; // アニメを最初からやり直さない
@@ -184,6 +222,7 @@ function complete(event) {
   document.activeElement?.blur(); // キーボードを閉じてダイアの反応を見せる
   celebration = completionReaction(personality, todayJst(), analyzeEntry(values));
   showReaction(celebration);
+  celebrateDia();
   setStatus("今夜の日記が完了しました。また明日ね。");
   $("diaPanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -249,6 +288,23 @@ function showPage(id) {
 
 // ---------------------------------------------------------------- 起動
 
+async function loadDiaSprite() {
+  try {
+    const response = await fetch("dia/sprite.json");
+    diaSprite = response.ok ? await response.json() : null;
+  } catch {
+    diaSprite = null;
+  }
+  if (!diaSprite) return;
+  const canvas = document.createElement("canvas");
+  canvas.className = "dia-canvas";
+  $("diaPicture").textContent = "";
+  $("diaPicture").append(canvas);
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  dia = new DiaAnimator(canvas, diaSprite, { still });
+  dia.start();
+}
+
 async function loadDiaImages() {
   try {
     const response = await fetch("dia/index.json");
@@ -275,9 +331,10 @@ async function start() {
   window.addEventListener("pagehide", flushSave);
   setInterval(checkDateRollover, 30_000);
 
+  await loadDiaSprite();
   refreshGrowth();
   refreshHistory();
-  await loadDiaImages();
+  if (!dia) await loadDiaImages();
   refreshDia();
 
   // iPhone に「この日記を消さないで」とお願いする（対応している場合だけ）

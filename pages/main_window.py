@@ -144,7 +144,9 @@ class MainWindow(QMainWindow):
         today = datetime.now(JST).date()
         emotion_map = build_map(load_all_diaries(), today)
         self._personality = make_personality(emotion_map)
-        style = stylesheet(make_theme(emotion_map))
+        theme = make_theme(emotion_map)
+        self.dia.set_growth(self._personality, theme.accent)
+        style = stylesheet(theme)
         if style != self._style:  # 変わったときだけ塗り直す（入力中のちらつき防止）
             self._style = style
             self.setStyleSheet(style)
@@ -275,6 +277,7 @@ class MainWindow(QMainWindow):
             analyze_entry(self._current_answers()),
         )
         self.dia.show_reaction(self._celebration)
+        self.dia.celebrate()
         self.save_status.setText("今夜の日記が完了しました。また明日ね。")
 
     def closeEvent(self, event) -> None:
