@@ -1,0 +1,151 @@
+/* 色・角の丸さ・余白・枠線は、育つ日記が app.js から変数として書きかえる */
+:root {
+  --primary: #4a6a8a;
+  --accent: #9aaabb;
+  --hover: #3d5a77;
+  --background: #eef1f5;
+  --background-end: #e6eaf0;
+  --panel: #f8f9fb;
+  --text: #1f1f24;
+  --radius: 4px;
+  --padding: 11px;
+  --border: 1px;
+  --weight: normal;
+  --angle: 300deg;
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  color: var(--text);
+  background: linear-gradient(var(--angle), var(--background), var(--background-end)) fixed;
+  background-color: var(--background);
+}
+
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px)
+    calc(env(safe-area-inset-bottom) + 84px) calc(env(safe-area-inset-left) + 16px);
+}
+
+h1 { font-size: 1.15rem; margin: 4px 0 12px; }
+
+.dia-panel {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: var(--panel);
+  border: var(--border) solid var(--accent);
+  border-radius: calc(var(--radius) + 4px);
+  padding: 8px 12px;
+}
+
+.dia-picture {
+  flex: 0 0 auto;
+  width: 90px;
+  height: 150px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+}
+.dia-picture img { display: block; width: 90px; height: 150px; object-fit: contain; }
+
+.dia-message { margin: 0; line-height: 1.6; }
+
+.growth-summary { font-size: 0.9rem; font-weight: var(--weight); line-height: 1.6; }
+
+form { display: flex; flex-direction: column; }
+
+label { margin: 14px 0 6px; font-weight: bold; }
+
+textarea {
+  width: 100%;
+  min-height: 3.6em;
+  font: inherit;
+  font-size: 16px; /* 16px 未満だと iPhone が入力時に拡大してしまう */
+  line-height: 1.5;
+  color: var(--text);
+  background: #ffffff;
+  border: var(--border) solid var(--accent);
+  border-radius: var(--radius);
+  padding: calc(var(--padding) / 2 + 4px);
+  resize: vertical;
+}
+textarea:focus { outline: 3px solid var(--primary); outline-offset: 1px; }
+
+button.primary {
+  margin-top: 18px;
+  font: inherit;
+  font-weight: var(--weight);
+  color: #ffffff;
+  background: var(--primary);
+  border: none;
+  border-radius: var(--radius);
+  padding: var(--padding) calc(var(--padding) * 2);
+  min-height: 44px;
+}
+button.primary:active, button.primary:hover { background: var(--hover); }
+
+.status { font-size: 0.9rem; line-height: 1.6; }
+
+.history-dates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.history-dates button {
+  font: inherit;
+  font-size: 0.9rem;
+  min-height: 40px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.history-dates button[aria-pressed="true"] { color: #ffffff; background: var(--primary); }
+
+.history-detail {
+  margin-bottom: 16px;
+  background: #ffffff;
+  border: var(--border) solid var(--accent);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.history-detail:empty { display: none; }
+.history-detail h2 { font-size: 1rem; margin: 0 0 8px; }
+.history-detail h3 { font-size: 0.9rem; margin: 12px 0 2px; }
+.history-detail p { margin: 0; }
+
+.tabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  background: var(--panel);
+  border-top: 1px solid var(--accent);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tabs button {
+  flex: 1;
+  font: inherit;
+  min-height: 52px;
+  color: var(--text);
+  background: transparent;
+  border: none;
+}
+.tabs button[aria-current="page"] { color: #ffffff; background: var(--primary); font-weight: bold; }

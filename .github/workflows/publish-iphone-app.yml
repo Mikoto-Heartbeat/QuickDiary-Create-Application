@@ -1,0 +1,58 @@
+name: iPhone 版を公開する（GitHub Pages）
+
+# web/ の画面と assets/dia/ のダイアの画像だけを公開する。日記データは含まれない
+# （日記は各 iPhone のブラウザの中にだけ保存される）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Mac 版と同じ計算になっているか確認
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest -q tests/test_web_parity.py
+      - name: 公開用のファイルをまとめる
+        run: bash scripts/build_web.sh
+      - name: 日記データが混ざっていないか確認
+        run: |
+          if find build/web \( -name "*.sqlite3" -o -name "*.db" -o -name "*.env" \) | grep .; then
+            echo "公開してはいけないファイルが入っています"; exit 1
+          fi
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
