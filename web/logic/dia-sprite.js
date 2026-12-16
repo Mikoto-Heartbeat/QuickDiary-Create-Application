@@ -156,11 +156,79 @@ export function yawnTimeline(p) {
   return steps;
 }
 
+// 手招き（ホーム画面＝今夜の日記をまだ書いていないとき）：「おいで、おいで」
+export function beckonTimeline(p) {
+  const t = tempoOf(p);
+  const ms = (v) => Math.round(v / t);
+  const reps = 2 + Math.round(2 * p.energy);     // 元気な子ほどたくさん手をふる
+  const tilt = p.warmth > 0.3 ? 1 : 0;            // おだやかな子は首をかしげる
+  const face = { eyes: "happy", mouth: "open", headX: tilt };
+  const steps = [
+    { ms: ms(300), state: { eyes: "open", armR: "up1" } },
+  ];
+  for (let i = 0; i < reps; i++) {
+    steps.push(
+      { ms: ms(260), state: { ...face, armR: "beckon1" } },
+      { ms: ms(260), state: { ...face, mouth: "smile", armR: "beckon2", ahoge: p.energy > 0.3 ? "1" : "0" } },
+    );
+  }
+  if (p.energy > 0.3) {
+    steps.push({ ms: ms(180), state: { ...face, armR: "beckon1", y: -1, fx: [["sparkle"]] } });
+  }
+  if (p.support > 0.3) {
+    // 「だいじょうぶ、ここにいるよ」と、ゆっくりうなずく
+    steps.push(
+      { ms: ms(400), state: { eyes: "happy", mouth: "smile", headY: 1 } },
+      { ms: ms(400), state: { eyes: "open", mouth: "smile" } },
+    );
+  }
+  if (p.warmth > 0.3) steps.push({ ms: ms(700), state: { eyes: "happy", mouth: "smile", headX: tilt, fx: [["heart"]] } });
+  steps.push({ ms: ms(500), state: { eyes: "open" } });
+  return steps;
+}
+
+// 喜ぶ（「これで完了」を押したとき）：ばんざいしてジャンプ
+export function joyTimeline(p) {
+  const t = tempoOf(p);
+  const ms = (v) => Math.round(v / t);
+  const jumps = 1 + Math.round(2 * p.energy);     // 元気な子ほど何度もジャンプ
+  const height = p.support > 0.5 ? 1 : 3 - (p.warmth > 0.5 ? 1 : 0);
+  const steps = [{ ms: ms(160), state: { eyes: "open", mouth: "o", armL: "up1", armR: "up1" } }];
+  for (let i = 0; i < jumps; i++) {
+    steps.push(
+      { ms: ms(110), state: { eyes: "happy", mouth: "open", armL: "up1", armR: "up1", y: 1 } },
+      { ms: ms(220), state: { eyes: "happy", mouth: "open", armL: "up2", armR: "up2", y: -height, ahoge: "1", fx: [["sparkle"]] } },
+      { ms: ms(140), state: { eyes: "happy", mouth: "open", armL: "up2", armR: "up2", y: -Math.ceil(height / 2), ahoge: "2" } },
+    );
+  }
+  steps.push({ ms: ms(200), state: { eyes: "happy", mouth: "smile", armL: "up1", armR: "up1" } });
+  if (p.warmth > 0.3) steps.push({ ms: ms(800), state: { eyes: "happy", mouth: "smile", fx: [["heart"]] } });
+  if (p.support > 0.3) {
+    // 「よくがんばったね」とやさしくうなずく
+    steps.push(
+      { ms: ms(400), state: { eyes: "closed", mouth: "smile", headY: 1 } },
+      { ms: ms(400), state: { eyes: "happy", mouth: "smile" } },
+    );
+  }
+  steps.push({ ms: ms(600), state: { eyes: "happy", mouth: "smile" } });
+  return steps;
+}
+
+// ふだんのくり返し。mode は "waiting"（まだ書いていない）か "happy"（書いた）。
+// 待っている間は、ときどき手招きとあくび。書いたあとは、のんびりしてときどきあくび。
+export function routine(mode, p) {
+  const idle = idleTimeline(p);
+  if (mode === "waiting") return [...idle, ...beckonTimeline(p), ...idle, ...idle, ...yawnTimeline(p), ...idle];
+  const calm = idle.map((step) => ({ ...step, state: { ...step.state, mouth: "smile" } }));
+  return [...calm, ...calm, ...calm, ...yawnTimeline(p)];
+}
+
 // ---------------------------------------------------------------- 画面に出す
 
 export class DiaAnimator {
-  constructor(canvas, sprite, { accent } = {}) {
+  constructor(canvas, sprite, { accent, still = false } = {}) {
     this.canvas = canvas;
+    this.still = still; // 「動きを減らす」設定の人には、最初の1枚だけを見せる
     this.sprite = sprite;
     this.accent = accent;
     canvas.width = sprite.size;
@@ -172,6 +240,13 @@ export class DiaAnimator {
     this.loop = true;
     this.elapsed = 0;
     this.last = null;
+    this.shownKey = null;
+  }
+
+  setAccent(accent) {
+    if (accent === this.accent) return;
+    this.accent = accent;
+    this.cache.clear();
     this.shownKey = null;
   }
 
@@ -216,7 +291,8 @@ export class DiaAnimator {
       } else if (this.loop) this.elapsed %= total;
       else this.elapsed = total - 1;
     }
-    this.draw(this.stateAt(this.elapsed) || this.timeline[this.timeline.length - 1].state);
+    const state = this.still ? this.timeline[0].state : this.stateAt(this.elapsed);
+    this.draw(state || this.timeline[this.timeline.length - 1].state);
   }
 
   start() {

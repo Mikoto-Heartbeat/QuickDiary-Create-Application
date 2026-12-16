@@ -1,6 +1,11 @@
 """ダイア 48×48・全身（2頭身）のパーツ。"""
-import sys; sys.path.insert(0, str(__import__('pathlib').Path(__file__).parent))
-from draw import G as _G, PALETTE
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from draw import PALETTE
+from draw import G as _G
+
 PALETTE['k'] = '#8781cf'
 N = 48
 def G(): return _G(N, N)
@@ -62,7 +67,7 @@ def hair_front():
     for x in range(14, 35): g.set(x, EDGE[x] - 1, 'h')
     for x, y in ((19, 6), (19, 7), (18, 8), (25, 5), (25, 6), (25, 7), (30, 7), (31, 8), (11, 14), (11, 15), (10, 16), (37, 14), (37, 15), (38, 16)):
         g.set(x, y, 'h')
-    tips(g, 20, 23, list(range(0, 16)) + list(range(33, 48)))
+    tips(g, 20, 23, list(range(16)) + list(range(33, 48)))
     g.pix(14, 4, ['..WWW', 'WWW..'])
     return g
 
@@ -101,18 +106,36 @@ def mouth(kind):
 def blush():
     g = G(); g.pix(14, 19, ['PP']); g.pix(32, 19, ['PP']); return g
 
+# 手の位置（画面の左の腕として描き、右の腕は左右反転して作る）
+ARM_POSES = {
+    'mouth1': (17.275, 31.1, 'fist'), 'mouth2': (19.55, 26.2, 'fist'), 'mouth3': (21.5, 22.0, 'fist'),
+    'up1': (8.0, 20.0, 'open'), 'up2': (6.0, 12.0, 'open'),
+    'beckon1': (6.0, 18.0, 'open'), 'beckon2': (7.0, 21.0, 'curl'),
+}
+
 def arm(side, kind):
-    """side='L'（画面の左）/'R'。kind='down' / 'mouth1'〜'mouth3'"""
+    """side='L'（画面の左）/'R'。kind='down' / ARM_POSES のどれか"""
     g = G()
     if kind == 'down':
         g.poly([(17, 25), (19, 27), (17, 35), (13, 35), (14, 28)], 'J')
         g.rect(13, 34, 17, 35, 'D'); g.rect(14, 36, 16, 37, 'S')
     else:
-        lift = {'mouth1': 0.35, 'mouth2': 0.7, 'mouth3': 1.0}[kind]
-        hx, hy = 15 + 6.5 * lift, 36 - 14 * lift      # 手の中心
-        g.poly([(17, 25), (19, 28), (hx + 2, hy - 0.5), (hx - 2, hy - 1.5), (13, 30)], 'J')
-        g.ell(hx, hy - 1.5, 2.5, 1.5, 'D')
-        g.ell(hx + 0.5, hy + 0.5, 2, 1.8, 'S')
+        hx, hy, hand = ARM_POSES[kind]
+        if hand != 'fist':
+            # 手が肩より上：そでは肩から手首へ
+            # 肩から手首まで、太さ一定のそでにする（腕の向きに直角な方向へ広げる）
+            sx, sy = 17.5, 26.5
+            dx, dy = hx - sx, hy + 2 - sy
+            length = (dx * dx + dy * dy) ** 0.5
+            nx, ny = -dy / length * 2.3, dx / length * 2.3
+            g.poly([(sx + nx, sy + ny), (sx - nx, sy - ny), (hx - nx, hy + 2 - ny), (hx + nx, hy + 2 + ny)], 'J')
+            g.ell(hx + 0.2, hy + 2, 2.3, 1.4, 'D')
+            if hand == 'open': g.ell(hx, hy - 0.2, 2, 2.2, 'S'); g.set(round(hx) - 1, round(hy) - 2, 'S')
+            elif hand == 'curl': g.ell(hx + 0.5, hy, 1.8, 1.5, 'S'); g.set(round(hx) + 1, round(hy) - 1, 's')
+        else:  # 口元へ持っていくグー
+            g.poly([(17, 25), (19, 28), (hx + 2, hy - 0.5), (hx - 2, hy - 1.5), (13, 30)], 'J')
+            g.ell(hx, hy - 1.5, 2.5, 1.5, 'D')
+            g.ell(hx + 0.5, hy + 0.5, 2, 1.8, 'S')
     if side == 'R':
         g.p = [r[::-1] for r in g.p]
         g.p = [r[1:] + ['.'] for r in g.p]  # 48 幅で中心 24 に合わせる
@@ -127,4 +150,4 @@ def breath(n):
 def heart():
     g = G(); g.pix(36, 10, ['PP.PP', 'PWPPP', '.PPP.', '..P..']); return g
 def sparkle():
-    g = G(); g.pix(5, 6, ['.A.', 'AWA', '.A.']); g.pix(40, 4, ['.A.', 'AWA', '.A.']); return g
+    g = G(); g.pix(2, 25, ['.A.', 'AWA', '.A.']); g.pix(43, 23, ['.A.', 'AWA', '.A.']); g.pix(38, 2, ['A']); return g

@@ -17,6 +17,8 @@ for image in assets/dia/*.gif assets/dia/*.png; do
   DIA+=("\"$(basename "$image")\"")
 done
 (IFS=,; echo "[${DIA[*]-}]") > "$OUT/dia/index.json"
+# ドット絵のダイア（パーツと色）。Mac 版と同じ assets/dia/sprite.json
+cp assets/dia/sprite.json "$OUT/dia/sprite.json"
 
 # オフライン用にしまうファイルの一覧と、版の名前（変わるたびに新しい版へ入れかわる）
 BUILD_ID="$(git rev-parse --short HEAD 2>/dev/null || date +%s)-$(find "$OUT" -type f ! -name sw.js -exec cat {} + | shasum | cut -c1-8)"

@@ -1,6 +1,4 @@
 """ダイアのドット絵パーツを作る（作成用スクリプト）。"""
-import json, math, sys
-from PIL import Image
 
 N = 64
 PALETTE = {
@@ -18,8 +16,8 @@ class G:
     def ell(s, cx, cy, rx, ry, c, only=None):
         for y in range(s.h):
             for x in range(s.w):
-                if ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1:
-                    if only is None or s.p[y][x] in only: s.p[y][x] = c
+                inside = ((x + .5 - cx) / rx) ** 2 + ((y + .5 - cy) / ry) ** 2 <= 1
+                if inside and (only is None or s.p[y][x] in only): s.p[y][x] = c
     def rect(s, x0, y0, x1, y1, c):
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1): s.set(x, y, c)
